@@ -64,6 +64,7 @@ class _Scanner:
         settings = self.settings()
         if settings.get("autoMemoryEnabled") is not False:
             self.memory()
+        self.installed_plugins(settings["enabledPlugins"])
 
     # Reading
 
@@ -231,6 +232,7 @@ class _Scanner:
             *sorted((self.managed_dir / "managed-settings.d").glob("*.json")),
         ]
         merged: dict = {}
+        enabled: dict = {}
         for path, source in [
             (self.user_dir / "settings.json", "user"),
             (project, "project"),
@@ -240,8 +242,11 @@ class _Scanner:
             self.add(path, source, "settings", "indirect")
             if path not in self.files:
                 continue
-            merged |= self.read_json(path)
-        return merged
+            data = self.read_json(path)
+            merged |= data
+            if isinstance(data.get("enabledPlugins"), dict):
+                enabled |= data["enabledPlugins"]
+        return merged | {"enabledPlugins": enabled}
 
     def local_settings_dir(self) -> Path:
         # Claude Code keeps this file at the repo root, except in these cases.
@@ -255,6 +260,55 @@ class _Scanner:
         folder = self.user_dir / "projects" / slug / "memory"
         self.add(folder / "MEMORY.md", "user", "memory", "start")
         self.markdown(folder, "user", "memory", "on_demand")
+
+    # Plugins
+
+    def installed_plugins(self, enabled: dict) -> None:
+        path = self.user_dir / "plugins" / "installed_plugins.json"
+        if not path.exists():
+            return
+        try:
+            for plugin_id, installs in self.read_json(path).get("plugins", {}).items():
+                for install in installs:
+                    project = install.get("projectPath")
+                    if project and Path(project) not in (self.start, self.repo):
+                        continue
+                    name = plugin_id.split("@")[0]
+                    self.plugin(Path(install["installPath"]), name, plugin_id, enabled)
+        except (AttributeError, KeyError, TypeError):
+            self.warn(path, "unknown format")
+
+    def plugin(self, root: Path, name: str, plugin_id: str, enabled: dict) -> None:
+        if not root.is_dir():
+            self.warn(root, "plugin folder is missing")
+            return
+        manifest_path = root / ".claude-plugin" / "plugin.json"
+        manifest = self.read_json(manifest_path) if manifest_path.exists() else {}
+        if enabled.get(plugin_id, manifest.get("defaultEnabled", True)) is False:
+            return
+
+        source = f"plugin:{name}"
+        extra_skills = _strings(manifest.get("skills"))
+        for folder in [root / "skills", *(root / p for p in extra_skills)]:
+            self.add(folder / "SKILL.md", source, "skill", "description")
+            self.skills(folder, source, "description")
+        if not extra_skills and not (root / "skills").is_dir():
+            self.add(root / "SKILL.md", source, "skill", "description")
+
+        commands = manifest.get("commands", "commands")
+        if isinstance(commands, dict):
+            commands = [c.get("source") for c in commands.values()]
+        for path in _strings(commands):
+            self.markdown(root / path, source, "command", "description")
+        for path in _strings(manifest.get("agents", "agents")):
+            self.markdown(root / path, source, "agent", "description")
+
+        hooks = manifest.get("hooks")
+        for path in ["hooks/hooks.json", *_strings(hooks)]:
+            self.add(root / path, source, "hooks", "indirect")
+        inline = hooks if isinstance(hooks, list) else [hooks]
+        if any(isinstance(h, dict) for h in inline):
+            self.add(manifest_path, source, "hooks", "indirect")
 
 
 def _default_user_dir() -> Path:
@@ -310,3 +364,8 @@ def _imports(text: str, folder: Path) -> list[Path]:
                 targets.append(path)
                 break
     return targets
+
+
+def _strings(value: object) -> list[str]:
+    items = value if isinstance(value, list) else [value]
+    return [item for item in items if isinstance(item, str)]

@@ -240,3 +240,88 @@ def test_broken_skill_link_is_a_warning(setup):
 
     assert len(inventory.files) == 1
     assert "gone: broken link" in inventory.warnings[0]
+
+
+# Plugins
+
+
+def install(setup, name, manifest=None, **extra):
+    root = f"cache/{name}"
+    setup.write(
+        f"{root}/.claude-plugin/plugin.json", {"name": name, **(manifest or {})}
+    )
+    entry = {"scope": "user", "installPath": str(setup.root / root), **extra}
+    setup.write(
+        ".claude/plugins/installed_plugins.json",
+        {"version": 2, "plugins": {f"{name}@market": [entry]}},
+    )
+    return root
+
+
+def test_plugin_components(setup):
+    root = install(setup, "tool")
+    setup.write(f"{root}/skills/s/SKILL.md")
+    setup.write(f"{root}/commands/c.md")
+    setup.write(f"{root}/commands/c.toml")
+    setup.write(f"{root}/agents/a.md", "---\nname: a\ndescription: d\n---\n")
+    setup.write(f"{root}/hooks/hooks.json", {})
+    setup.write(f"{root}/CLAUDE.md")
+
+    assert setup.found() == {
+        f"{root}/skills/s/SKILL.md": ("plugin:tool", "skill", "description"),
+        f"{root}/commands/c.md": ("plugin:tool", "command", "description"),
+        f"{root}/agents/a.md": ("plugin:tool", "agent", "description"),
+        f"{root}/hooks/hooks.json": ("plugin:tool", "hooks", "indirect"),
+    }
+
+
+def test_disabled_plugin_is_not_listed(setup):
+    root = install(setup, "tool")
+    setup.write(f"{root}/skills/s/SKILL.md")
+    setup.write(".claude/settings.json", {"enabledPlugins": {"tool@market": True}})
+    setup.write(
+        "code/repo/.claude/settings.json", {"enabledPlugins": {"tool@market": False}}
+    )
+
+    assert not any(f.source == "plugin:tool" for f in setup.scan().files)
+
+
+def test_plugin_disabled_by_default_needs_an_explicit_yes(setup):
+    root = install(setup, "tool", {"defaultEnabled": False})
+    setup.write(f"{root}/skills/s/SKILL.md")
+    assert setup.found() == {}
+
+    setup.write(".claude/settings.json", {"enabledPlugins": {"tool@market": True}})
+    assert f"{root}/skills/s/SKILL.md" in setup.found()
+
+
+def test_plugin_installed_for_another_project_is_not_listed(setup):
+    root = install(setup, "tool", scope="project", projectPath=str(setup.root / "else"))
+    setup.write(f"{root}/skills/s/SKILL.md")
+
+    assert setup.found() == {}
+
+
+def test_plugin_custom_paths(setup):
+    root = install(
+        setup,
+        "tool",
+        {
+            "skills": "./more",
+            "commands": ["./cmd/one.md"],
+            "hooks": ["./my-hooks.json", {"Stop": []}],
+        },
+    )
+    setup.write(f"{root}/skills/s/SKILL.md")
+    setup.write(f"{root}/more/m/SKILL.md")
+    setup.write(f"{root}/cmd/one.md")
+    setup.write(f"{root}/commands/replaced.md")
+    setup.write(f"{root}/my-hooks.json", {})
+
+    assert set(setup.found()) == {
+        f"{root}/skills/s/SKILL.md",
+        f"{root}/more/m/SKILL.md",
+        f"{root}/cmd/one.md",
+        f"{root}/my-hooks.json",
+        f"{root}/.claude-plugin/plugin.json",
+    }
