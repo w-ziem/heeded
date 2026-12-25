@@ -1,0 +1,420 @@
+"""Which setup files Claude Code sees when it starts in a given folder."""
+
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+from heeded.setup_file import Inventory, SetupFile
+
+# What a `.claude` folder can hold: name, kind, when the agent sees it.
+LOCATIONS = (
+    ("CLAUDE.md", "instructions", "start"),
+    ("rules", "rule", "start"),
+    ("skills", "skill", "description"),
+    ("commands", "command", "description"),
+    ("agents", "agent", "description"),
+    ("settings.json", "settings", "indirect"),
+)
+INSTRUCTIONS = {"instructions", "rule"}
+CAPABILITIES = {"skill", "command", "agent"}
+
+# .claude is read through LOCATIONS only: .claude/worktrees can hold whole repo copies.
+NOT_WALKED = {".git", "node_modules", ".venv", ".claude"}
+
+MAX_IMPORT_DEPTH = 4
+CODE = re.compile(
+    r"^ {0,3}(```|~~~).*?(?:^ {0,3}\1[^\n]*$|\Z)|(`+)(?:(?!\n\n)[^`])+\2",
+    re.MULTILINE | re.DOTALL,
+)
+IMPORT = re.compile(r"(?<!\S)@((?:\\ |\S)+)")
+
+
+def scan(
+    start: Path, user_dir: Path | None = None, managed_dir: Path | None = None
+) -> Inventory:
+    scanner = _Scanner(
+        Path(os.path.abspath(start)),
+        user_dir or _default_user_dir(),
+        managed_dir or _default_managed_dir(),
+    )
+    scanner.run()
+    return Inventory(list(scanner.files.values()), scanner.warnings)
+
+
+class _Scanner:
+    def __init__(self, start: Path, user_dir: Path, managed_dir: Path) -> None:
+        self.start = start
+        self.user_dir = user_dir
+        self.managed_dir = managed_dir
+        self.above = _ancestors(start)
+        self.repo = next((d for d in self.above if (d / ".git").exists()), None)
+        self.files: dict[Path, SetupFile] = {}
+        self.warnings: list[str] = []
+
+    def run(self) -> None:
+        # Order matters: the first source to claim a path keeps it, so ~/.claude
+        # stays "user" even when the walk up from the repo passes the home folder.
+        self.add(self.managed_dir / "CLAUDE.md", "managed", "instructions", "start")
+        self.claude_dir(self.managed_dir / ".claude", "managed", CAPABILITIES)
+        self.claude_dir(self.user_dir, "user")
+        self.project_above()
+        self.project_below()
+        settings = self.settings()
+        if settings.get("autoMemoryEnabled") is not False:
+            self.memory()
+        self.installed_plugins(settings["enabledPlugins"])
+        self.synced_plugins(settings["enabledPlugins"])
+        self.synced_skills()
+
+    # Reading
+
+    def add(
+        self, path: Path, source: str, kind: str, load: str, import_depth: int = 0
+    ) -> None:
+        if path in self.files:
+            return
+        if not os.path.isfile(path):
+            if os.path.lexists(path) and not os.path.exists(path):
+                self.warn(path, "broken link")
+            return
+        try:
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError as error:
+            self.warn(path, error.strerror or "cannot read")
+            return
+
+        header = _frontmatter(text)
+        # Claude Code ignores an agent file without these two fields.
+        if kind == "agent" and not {"name", "description"} <= header.keys():
+            return
+        if kind == "rule" and "paths" in header:
+            load = "on_demand"
+        if header.get("disable-model-invocation") == "true" and kind in {
+            "skill",
+            "command",
+        }:
+            load = "manual"
+
+        self.files[path] = SetupFile(
+            "claude", source, kind, path, len(text), len(text.splitlines()), load
+        )
+        if kind in INSTRUCTIONS and import_depth < MAX_IMPORT_DEPTH:
+            for target in _imports(text, path.parent):
+                self.add(target, source, kind, load, import_depth + 1)
+
+    def markdown(self, path: Path, source: str, kind: str, load: str) -> None:
+        """Add one .md file, or every .md file in a folder, following links."""
+        if os.path.isfile(path):
+            self.add(path, source, kind, load)
+            return
+        seen = {os.path.realpath(path)}
+        for folder, subfolders, names in os.walk(
+            path, followlinks=True, onerror=self.walk_error
+        ):
+            for name in sorted(names):
+                if name.endswith(".md"):
+                    self.add(Path(folder, name), source, kind, load)
+            unseen = []
+            for name in sorted(subfolders):
+                real = os.path.realpath(os.path.join(folder, name))
+                if real not in seen:
+                    seen.add(real)
+                    unseen.append(name)
+            subfolders[:] = unseen
+
+    def skills(self, folder: Path, source: str, load: str) -> None:
+        for child in self.children(folder):
+            # Dot folders are Claude Code's trash; "synced" is read from its manifest.
+            if child.name.startswith(".") or child.name == "synced":
+                continue
+            if not child.exists():
+                self.warn(child, "broken link")
+                continue
+            self.add(child / "SKILL.md", source, "skill", load)
+
+    def children(self, folder: Path) -> list[Path]:
+        try:
+            return sorted(folder.iterdir())
+        except OSError as error:
+            self.walk_error(error)
+            return []
+
+    def read_json(self, path: Path) -> dict:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+        except OSError as error:
+            self.warn(path, error.strerror or "cannot read")
+            return {}
+        except ValueError:
+            self.warn(path, "not valid JSON")
+            return {}
+        if not isinstance(data, dict):
+            self.warn(path, "unknown format")
+            return {}
+        return data
+
+    def warn(self, path: Path | str, reason: str) -> None:
+        self.warnings.append(f"{path}: {reason}")
+
+    def walk_error(self, error: OSError) -> None:
+        if not isinstance(error, (FileNotFoundError, NotADirectoryError)):
+            self.warn(error.filename, error.strerror or "cannot read")
+
+    # Managed, user and project levels
+
+    def claude_dir(
+        self,
+        folder: Path,
+        source: str,
+        kinds: set[str] | None = None,
+        load: str | None = None,
+    ) -> None:
+        for name, kind, default_load in LOCATIONS:
+            if kinds is not None and kind not in kinds:
+                continue
+            if kind == "skill":
+                self.skills(folder / name, source, load or default_load)
+            elif kind in {"instructions", "settings"}:
+                self.add(folder / name, source, kind, load or default_load)
+            else:
+                self.markdown(folder / name, source, kind, load or default_load)
+
+    def instructions(self, folder: Path, load: str) -> None:
+        self.add(folder / "CLAUDE.md", "project", "instructions", load)
+        self.claude_dir(folder / ".claude", "project", INSTRUCTIONS, load)
+        self.add(folder / "CLAUDE.local.md", "local", "instructions", load)
+
+    def agents_md(self, folder: Path, load: str) -> None:
+        self.add(folder / "AGENTS.md", "project", "instructions", load)
+        self.add(folder / ".claude" / "AGENTS.md", "project", "instructions", load)
+
+    def project_above(self) -> None:
+        for folder in reversed(self.above):
+            self.instructions(folder, "start")
+        self.uses_agents_md = not any(
+            f.source in {"project", "local"} and f.kind == "instructions"
+            for f in self.files.values()
+        )
+        if self.uses_agents_md:
+            for folder in reversed(self.above):
+                self.agents_md(folder, "start")
+
+        # Skills, commands and agents are searched only up to the repo root.
+        for folder in self.above:
+            if folder == self.start or (self.repo and folder.is_relative_to(self.repo)):
+                self.claude_dir(folder / ".claude", "project", CAPABILITIES)
+
+    def project_below(self) -> None:
+        for name, subfolders, files in os.walk(self.start, onerror=self.walk_error):
+            folder = Path(name)
+            has_setup = ".claude" in subfolders or any(
+                f.startswith(("CLAUDE", "AGENTS")) for f in files
+            )
+            if folder != self.start and has_setup:
+                before = len(self.files)
+                self.instructions(folder, "on_demand")
+                if self.uses_agents_md and len(self.files) == before:
+                    self.agents_md(folder, "on_demand")
+                self.skills(folder / ".claude" / "skills", "project", "on_demand")
+            # os.walk skips symlinked folders here, but enters Windows junctions.
+            subfolders[:] = sorted(
+                d
+                for d in subfolders
+                if d not in NOT_WALKED and not os.path.isjunction(folder / d)
+            )
+
+    def settings(self) -> dict:
+        """List settings files and merge the keys the scan needs, weakest first."""
+        project = self.start / ".claude" / "settings.json"
+        local = self.local_settings_dir() / ".claude" / "settings.local.json"
+        managed = [
+            self.managed_dir / "managed-settings.json",
+            *sorted((self.managed_dir / "managed-settings.d").glob("*.json")),
+        ]
+        merged: dict = {}
+        enabled: dict = {}
+        for path, source in [
+            (self.user_dir / "settings.json", "user"),
+            (project, "project"),
+            (local, "local"),
+            *((path, "managed") for path in managed),
+        ]:
+            self.add(path, source, "settings", "indirect")
+            if path not in self.files:
+                continue
+            data = self.read_json(path)
+            merged |= data
+            if isinstance(data.get("enabledPlugins"), dict):
+                enabled |= data["enabledPlugins"]
+        return merged | {"enabledPlugins": enabled}
+
+    def local_settings_dir(self) -> Path:
+        # Claude Code keeps this file at the repo root, except in these cases.
+        if self.repo is None or os.name == "nt" or self.repo == Path.home():
+            return self.start
+        return _main_checkout(self.repo)
+
+    def memory(self) -> None:
+        project = _main_checkout(self.repo) if self.repo else self.start
+        slug = re.sub(r"[^a-zA-Z0-9]", "-", str(project))
+        folder = self.user_dir / "projects" / slug / "memory"
+        self.add(folder / "MEMORY.md", "user", "memory", "start")
+        self.markdown(folder, "user", "memory", "on_demand")
+
+    # Plugins
+
+    def installed_plugins(self, enabled: dict) -> None:
+        path = self.user_dir / "plugins" / "installed_plugins.json"
+        if not path.exists():
+            return
+        try:
+            for plugin_id, installs in self.read_json(path).get("plugins", {}).items():
+                for install in installs:
+                    project = install.get("projectPath")
+                    if project and Path(project) not in (self.start, self.repo):
+                        continue
+                    name = plugin_id.split("@")[0]
+                    self.plugin(Path(install["installPath"]), name, plugin_id, enabled)
+        except (AttributeError, KeyError, TypeError):
+            self.warn(path, "unknown format")
+
+    def synced_plugins(self, enabled: dict) -> None:
+        """Plugins downloaded from the claude.ai account. The layout is undocumented."""
+        folder, manifest = self.synced_manifest("plugins")
+        if folder is None:
+            return
+        try:
+            for entry in manifest["plugins"]:
+                generation = entry.get("generation", 1)
+                suffix = f"~g{generation}" if generation > 1 else ""
+                self.plugin(folder / (entry["name"] + suffix), None, None, enabled)
+        except (AttributeError, KeyError, TypeError):
+            self.warn(folder / "manifest.json", "unknown format")
+
+    def synced_skills(self) -> None:
+        folder, manifest = self.synced_manifest("skills")
+        if folder is None:
+            return
+        try:
+            for entry in manifest["skills"]:
+                path = folder / entry["name"] / "SKILL.md"
+                if not path.exists():
+                    self.warn(path, "listed in manifest.json but missing")
+                self.add(path, "claude.ai", "skill", "description")
+        except (KeyError, TypeError):
+            self.warn(folder / "manifest.json", "unknown format")
+
+    def synced_manifest(self, name: str) -> tuple[Path | None, dict]:
+        accounts = []
+        for folder in self.children(self.user_dir / name / "synced"):
+            if folder.is_dir() and not folder.name.startswith("."):
+                manifest = self.read_json(folder / "manifest.json")
+                if manifest:
+                    accounts.append((folder, manifest))
+        if not accounts:
+            return None, {}
+        if len(accounts) > 1:
+            self.warn(
+                self.user_dir / name / "synced",
+                "more than one claude.ai account, using the most recently synced one",
+            )
+        return max(accounts, key=lambda a: str(a[1].get("lastUpdated", "")))
+
+    def plugin(
+        self, root: Path, name: str | None, plugin_id: str | None, enabled: dict
+    ) -> None:
+        if not root.is_dir():
+            self.warn(root, "plugin folder is missing")
+            return
+        manifest_path = root / ".claude-plugin" / "plugin.json"
+        manifest = self.read_json(manifest_path) if manifest_path.exists() else {}
+        # A synced plugin's folder can be a bare UUID, so its name is in the manifest.
+        name = name or manifest.get("name", root.name)
+        plugin_id = plugin_id or f"{name}@synced"
+        if enabled.get(plugin_id, manifest.get("defaultEnabled", True)) is False:
+            return
+
+        source = f"plugin:{name}"
+        extra_skills = _strings(manifest.get("skills"))
+        for folder in [root / "skills", *(root / p for p in extra_skills)]:
+            self.add(folder / "SKILL.md", source, "skill", "description")
+            self.skills(folder, source, "description")
+        if not extra_skills and not (root / "skills").is_dir():
+            self.add(root / "SKILL.md", source, "skill", "description")
+
+        commands = manifest.get("commands", "commands")
+        if isinstance(commands, dict):
+            commands = [c.get("source") for c in commands.values()]
+        for path in _strings(commands):
+            self.markdown(root / path, source, "command", "description")
+        for path in _strings(manifest.get("agents", "agents")):
+            self.markdown(root / path, source, "agent", "description")
+
+        hooks = manifest.get("hooks")
+        for path in ["hooks/hooks.json", *_strings(hooks)]:
+            self.add(root / path, source, "hooks", "indirect")
+        inline = hooks if isinstance(hooks, list) else [hooks]
+        if any(isinstance(h, dict) for h in inline):
+            self.add(manifest_path, source, "hooks", "indirect")
+
+
+def _default_user_dir() -> Path:
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
+def _default_managed_dir() -> Path:
+    if sys.platform == "win32":
+        return Path("C:/Program Files/ClaudeCode")
+    if sys.platform == "darwin":
+        return Path("/Library/Application Support/ClaudeCode")
+    return Path("/etc/claude-code")
+
+
+def _ancestors(start: Path) -> list[Path]:
+    """The folder and everything above it, without the filesystem root."""
+    return [start, *start.parents][:-1]
+
+
+def _main_checkout(repo: Path) -> Path:
+    """The main checkout when `repo` is a git worktree, else `repo` itself."""
+    git = repo / ".git"
+    if not git.is_file():
+        return repo
+    target = git.read_text(encoding="utf-8").removeprefix("gitdir:").strip()
+    git_dir = Path(os.path.normpath(repo / target))
+    return git_dir.parents[2] if git_dir.parent.name == "worktrees" else repo
+
+
+def _frontmatter(text: str) -> dict[str, str]:
+    """Top-level keys of the YAML header. Nested values are not needed here."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}
+    keys = {}
+    for line in lines[1:]:
+        if line.strip() == "---":
+            return keys
+        if match := re.match(r"([\w-]+):(?:\s+(.*))?$", line):
+            keys[match[1]] = (match[2] or "").split(" #")[0].strip().lower()
+    return {}
+
+
+def _imports(text: str, folder: Path) -> list[Path]:
+    targets = []
+    for raw in IMPORT.findall(CODE.sub("", text)):
+        name = raw.replace("\\ ", " ")
+        if "\\" in name:  # Claude Code does not load backslash paths
+            continue
+        for candidate in (name, name.rstrip(".,;:!?)")):
+            path = Path(os.path.normpath(folder / Path(candidate).expanduser()))
+            if os.path.isfile(path):
+                targets.append(path)
+                break
+    return targets
+
+
+def _strings(value: object) -> list[str]:
+    items = value if isinstance(value, list) else [value]
+    return [item for item in items if isinstance(item, str)]
