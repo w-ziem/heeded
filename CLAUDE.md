@@ -51,3 +51,8 @@ This repo is public.
 
 - I build this mostly with agents and want to learn from it. Never block or pause work for that: no quizzes, no gates.
 - For opportunity detection, labelling judge cases and experiment statistics, add one line at the end: "worth trying yourself", with the reason. Then carry on.
+- One pull request to `main` per OpenSpec change. I review it myself, commit by commit.
+- After code changes, end with a short review guide so I can do a real code review:
+  - what to read and in what order, with links to line ranges: start from the spec, then the entry point, then the code every case passes through, then the rest in small parts, tests last;
+  - for each part, what it must guarantee and which inputs or ordering could break it;
+  - what you did not verify. If you know of a bug, say how many and in which area, without the answer unless I ask.
