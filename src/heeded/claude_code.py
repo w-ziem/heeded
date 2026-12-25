@@ -12,9 +12,13 @@ from heeded.setup_file import Inventory, SetupFile
 LOCATIONS = (
     ("CLAUDE.md", "instructions", "start"),
     ("rules", "rule", "start"),
+    ("skills", "skill", "description"),
+    ("commands", "command", "description"),
+    ("agents", "agent", "description"),
     ("settings.json", "settings", "indirect"),
 )
 INSTRUCTIONS = {"instructions", "rule"}
+CAPABILITIES = {"skill", "command", "agent"}
 
 # .claude is read through LOCATIONS only: .claude/worktrees can hold whole repo copies.
 NOT_WALKED = {".git", "node_modules", ".venv", ".claude"}
@@ -53,6 +57,7 @@ class _Scanner:
         # Order matters: the first source to claim a path keeps it, so ~/.claude
         # stays "user" even when the walk up from the repo passes the home folder.
         self.add(self.managed_dir / "CLAUDE.md", "managed", "instructions", "start")
+        self.claude_dir(self.managed_dir / ".claude", "managed", CAPABILITIES)
         self.claude_dir(self.user_dir, "user")
         self.project_above()
         self.project_below()
@@ -78,8 +83,16 @@ class _Scanner:
             return
 
         header = _frontmatter(text)
+        # Claude Code ignores an agent file without these two fields.
+        if kind == "agent" and not {"name", "description"} <= header.keys():
+            return
         if kind == "rule" and "paths" in header:
             load = "on_demand"
+        if header.get("disable-model-invocation") == "true" and kind in {
+            "skill",
+            "command",
+        }:
+            load = "manual"
 
         self.files[path] = SetupFile(
             "claude", source, kind, path, len(text), len(text.splitlines()), load
@@ -107,6 +120,23 @@ class _Scanner:
                     seen.add(real)
                     unseen.append(name)
             subfolders[:] = unseen
+
+    def skills(self, folder: Path, source: str, load: str) -> None:
+        for child in self.children(folder):
+            # Dot folders are Claude Code's trash.
+            if child.name.startswith("."):
+                continue
+            if not child.exists():
+                self.warn(child, "broken link")
+                continue
+            self.add(child / "SKILL.md", source, "skill", load)
+
+    def children(self, folder: Path) -> list[Path]:
+        try:
+            return sorted(folder.iterdir())
+        except OSError as error:
+            self.walk_error(error)
+            return []
 
     def read_json(self, path: Path) -> dict:
         try:
@@ -141,7 +171,9 @@ class _Scanner:
         for name, kind, default_load in LOCATIONS:
             if kinds is not None and kind not in kinds:
                 continue
-            if kind in {"instructions", "settings"}:
+            if kind == "skill":
+                self.skills(folder / name, source, load or default_load)
+            elif kind in {"instructions", "settings"}:
                 self.add(folder / name, source, kind, load or default_load)
             else:
                 self.markdown(folder / name, source, kind, load or default_load)
@@ -166,6 +198,11 @@ class _Scanner:
             for folder in reversed(self.above):
                 self.agents_md(folder, "start")
 
+        # Skills, commands and agents are searched only up to the repo root.
+        for folder in self.above:
+            if folder == self.start or (self.repo and folder.is_relative_to(self.repo)):
+                self.claude_dir(folder / ".claude", "project", CAPABILITIES)
+
     def project_below(self) -> None:
         for name, subfolders, files in os.walk(self.start, onerror=self.walk_error):
             folder = Path(name)
@@ -177,6 +214,7 @@ class _Scanner:
                 self.instructions(folder, "on_demand")
                 if self.uses_agents_md and len(self.files) == before:
                     self.agents_md(folder, "on_demand")
+                self.skills(folder / ".claude" / "skills", "project", "on_demand")
             # os.walk skips symlinked folders here, but enters Windows junctions.
             subfolders[:] = sorted(
                 d

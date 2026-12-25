@@ -76,9 +76,15 @@ def test_walk_down_skips_dependencies_and_worktrees(setup):
     setup.write("code/repo/.venv/lib/CLAUDE.md")
     setup.write("code/repo/.claude/worktrees/copy/CLAUDE.md")
     setup.write("code/repo/app/.claude/rules/app.md")
+    setup.write("code/repo/app/.claude/skills/deploy/SKILL.md")
 
     assert setup.found() == {
         "code/repo/app/.claude/rules/app.md": ("project", "rule", ON_DEMAND),
+        "code/repo/app/.claude/skills/deploy/SKILL.md": (
+            "project",
+            "skill",
+            ON_DEMAND,
+        ),
     }
 
 
@@ -188,3 +194,49 @@ def test_disabled_memory_is_not_listed(setup):
     setup.write(".claude/settings.json", {"autoMemoryEnabled": False})
 
     assert set(setup.found()) == {".claude/settings.json"}
+
+
+# Skills, commands, agents
+
+
+def test_skills_commands_and_agents(setup):
+    setup.write(".claude/skills/a/SKILL.md", "---\ndescription: a\n---\n")
+    setup.write(".claude/skills/a/notes.md")
+    setup.write(
+        ".claude/skills/b/SKILL.md", "---\ndisable-model-invocation: true\n---\n"
+    )
+    setup.write(".claude/skills/.trash/x/old/SKILL.md")
+    setup.write(".claude/agents/README.md")
+    setup.write(".claude/agents/r.md", "---\nname: r\ndescription: reviews\n---\n")
+    setup.write("code/repo/.claude/commands/web/page.md")
+
+    assert setup.found("code/repo/services") == {
+        ".claude/skills/a/SKILL.md": ("user", "skill", "description"),
+        ".claude/skills/b/SKILL.md": ("user", "skill", "manual"),
+        ".claude/agents/r.md": ("user", "agent", "description"),
+        "code/repo/.claude/commands/web/page.md": (
+            "project",
+            "command",
+            "description",
+        ),
+    }
+
+
+def test_linked_skill_is_listed_under_the_path_the_agent_sees(setup):
+    setup.write(".agents/skills/plan/SKILL.md", "12345")
+    setup.link(".claude/skills/plan", ".agents/skills/plan")
+
+    [file] = setup.scan().files
+
+    assert file.path == setup.user / "skills" / "plan" / "SKILL.md"
+    assert file.chars == 5
+
+
+def test_broken_skill_link_is_a_warning(setup):
+    setup.write(".claude/skills/ok/SKILL.md")
+    setup.link(".claude/skills/gone", ".agents/skills/gone")
+
+    inventory = setup.scan()
+
+    assert len(inventory.files) == 1
+    assert "gone: broken link" in inventory.warnings[0]
