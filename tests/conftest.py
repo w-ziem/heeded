@@ -53,5 +53,13 @@ class Setup:
 
 
 @pytest.fixture
-def setup(tmp_path):
+def setup(tmp_path, monkeypatch):
+    # tmp_path usually sits below the real home folder. Without this limit the walk up
+    # would read the real ~/.claude.
+    ancestors = claude_code._ancestors
+    monkeypatch.setattr(
+        claude_code,
+        "_ancestors",
+        lambda start: [d for d in ancestors(start) if d.is_relative_to(tmp_path)],
+    )
     return Setup(tmp_path)

@@ -13,6 +13,28 @@ def run(setup, monkeypatch):
     return lambda: CliRunner().invoke(app, ["scan"])
 
 
+def test_table(setup, run):
+    setup.write(".claude/CLAUDE.md", "12345")
+    setup.write("code/repo/CLAUDE.md")
+
+    result = run()
+
+    assert result.exit_code == 0
+    header, user, project = result.output.splitlines()[:3]
+    assert header.split() == [
+        "harness",
+        "source",
+        "kind",
+        "load",
+        "chars",
+        "lines",
+        "path",
+    ]
+    assert user.split()[:6] == ["claude", "user", "instructions", "start", "5", "1"]
+    assert project.split()[1] == "project"
+    assert "2 files" in result.output
+
+
 def test_no_setup(run):
     result = run()
 

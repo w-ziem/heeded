@@ -14,6 +14,10 @@ LOCATIONS = (
     ("rules", "rule", "start"),
     ("settings.json", "settings", "indirect"),
 )
+INSTRUCTIONS = {"instructions", "rule"}
+
+# .claude is read through LOCATIONS only: .claude/worktrees can hold whole repo copies.
+NOT_WALKED = {".git", "node_modules", ".venv", ".claude"}
 
 
 def scan(
@@ -33,12 +37,18 @@ class _Scanner:
         self.start = start
         self.user_dir = user_dir
         self.managed_dir = managed_dir
+        self.above = _ancestors(start)
+        self.repo = next((d for d in self.above if (d / ".git").exists()), None)
         self.files: dict[Path, SetupFile] = {}
         self.warnings: list[str] = []
 
     def run(self) -> None:
+        # Order matters: the first source to claim a path keeps it, so ~/.claude
+        # stays "user" even when the walk up from the repo passes the home folder.
         self.add(self.managed_dir / "CLAUDE.md", "managed", "instructions", "start")
         self.claude_dir(self.user_dir, "user")
+        self.project_above()
+        self.project_below()
         self.settings()
 
     # Reading
@@ -105,32 +115,84 @@ class _Scanner:
         if not isinstance(error, (FileNotFoundError, NotADirectoryError)):
             self.warn(error.filename, error.strerror or "cannot read")
 
-    # Managed and user levels
+    # Managed, user and project levels
 
     def claude_dir(
         self,
         folder: Path,
         source: str,
+        kinds: set[str] | None = None,
+        load: str | None = None,
     ) -> None:
-        for name, kind, load in LOCATIONS:
+        for name, kind, default_load in LOCATIONS:
+            if kinds is not None and kind not in kinds:
+                continue
             if kind in {"instructions", "settings"}:
-                self.add(folder / name, source, kind, load)
+                self.add(folder / name, source, kind, load or default_load)
             else:
-                self.markdown(folder / name, source, kind, load)
+                self.markdown(folder / name, source, kind, load or default_load)
+
+    def instructions(self, folder: Path, load: str) -> None:
+        self.add(folder / "CLAUDE.md", "project", "instructions", load)
+        self.claude_dir(folder / ".claude", "project", INSTRUCTIONS, load)
+        self.add(folder / "CLAUDE.local.md", "local", "instructions", load)
+
+    def agents_md(self, folder: Path, load: str) -> None:
+        self.add(folder / "AGENTS.md", "project", "instructions", load)
+        self.add(folder / ".claude" / "AGENTS.md", "project", "instructions", load)
+
+    def project_above(self) -> None:
+        for folder in reversed(self.above):
+            self.instructions(folder, "start")
+        self.uses_agents_md = not any(
+            f.source in {"project", "local"} and f.kind == "instructions"
+            for f in self.files.values()
+        )
+        if self.uses_agents_md:
+            for folder in reversed(self.above):
+                self.agents_md(folder, "start")
+
+    def project_below(self) -> None:
+        for name, subfolders, files in os.walk(self.start, onerror=self.walk_error):
+            folder = Path(name)
+            has_setup = ".claude" in subfolders or any(
+                f.startswith(("CLAUDE", "AGENTS")) for f in files
+            )
+            if folder != self.start and has_setup:
+                before = len(self.files)
+                self.instructions(folder, "on_demand")
+                if self.uses_agents_md and len(self.files) == before:
+                    self.agents_md(folder, "on_demand")
+            # os.walk skips symlinked folders here, but enters Windows junctions.
+            subfolders[:] = sorted(
+                d
+                for d in subfolders
+                if d not in NOT_WALKED and not os.path.isjunction(folder / d)
+            )
 
     def settings(self) -> None:
         """List settings files, weakest first."""
+        project = self.start / ".claude" / "settings.json"
+        local = self.local_settings_dir() / ".claude" / "settings.local.json"
         managed = [
             self.managed_dir / "managed-settings.json",
             *sorted((self.managed_dir / "managed-settings.d").glob("*.json")),
         ]
         for path, source in [
             (self.user_dir / "settings.json", "user"),
+            (project, "project"),
+            (local, "local"),
             *((path, "managed") for path in managed),
         ]:
             self.add(path, source, "settings", "indirect")
             if path in self.files:
                 self.read_json(path)
+
+    def local_settings_dir(self) -> Path:
+        # Claude Code keeps this file at the repo root, except in these cases.
+        if self.repo is None or os.name == "nt" or self.repo == Path.home():
+            return self.start
+        return _main_checkout(self.repo)
 
 
 def _default_user_dir() -> Path:
@@ -143,6 +205,21 @@ def _default_managed_dir() -> Path:
     if sys.platform == "darwin":
         return Path("/Library/Application Support/ClaudeCode")
     return Path("/etc/claude-code")
+
+
+def _ancestors(start: Path) -> list[Path]:
+    """The folder and everything above it, without the filesystem root."""
+    return [start, *start.parents][:-1]
+
+
+def _main_checkout(repo: Path) -> Path:
+    """The main checkout when `repo` is a git worktree, else `repo` itself."""
+    git = repo / ".git"
+    if not git.is_file():
+        return repo
+    target = git.read_text(encoding="utf-8").removeprefix("gitdir:").strip()
+    git_dir = Path(os.path.normpath(repo / target))
+    return git_dir.parents[2] if git_dir.parent.name == "worktrees" else repo
 
 
 def _frontmatter(text: str) -> dict[str, str]:
