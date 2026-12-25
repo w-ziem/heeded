@@ -19,6 +19,13 @@ INSTRUCTIONS = {"instructions", "rule"}
 # .claude is read through LOCATIONS only: .claude/worktrees can hold whole repo copies.
 NOT_WALKED = {".git", "node_modules", ".venv", ".claude"}
 
+MAX_IMPORT_DEPTH = 4
+CODE = re.compile(
+    r"^ {0,3}(```|~~~).*?(?:^ {0,3}\1[^\n]*$|\Z)|(`+)(?:(?!\n\n)[^`])+\2",
+    re.MULTILINE | re.DOTALL,
+)
+IMPORT = re.compile(r"(?<!\S)@((?:\\ |\S)+)")
+
 
 def scan(
     start: Path, user_dir: Path | None = None, managed_dir: Path | None = None
@@ -49,11 +56,15 @@ class _Scanner:
         self.claude_dir(self.user_dir, "user")
         self.project_above()
         self.project_below()
-        self.settings()
+        settings = self.settings()
+        if settings.get("autoMemoryEnabled") is not False:
+            self.memory()
 
     # Reading
 
-    def add(self, path: Path, source: str, kind: str, load: str) -> None:
+    def add(
+        self, path: Path, source: str, kind: str, load: str, import_depth: int = 0
+    ) -> None:
         if path in self.files:
             return
         if not os.path.isfile(path):
@@ -73,6 +84,9 @@ class _Scanner:
         self.files[path] = SetupFile(
             "claude", source, kind, path, len(text), len(text.splitlines()), load
         )
+        if kind in INSTRUCTIONS and import_depth < MAX_IMPORT_DEPTH:
+            for target in _imports(text, path.parent):
+                self.add(target, source, kind, load, import_depth + 1)
 
     def markdown(self, path: Path, source: str, kind: str, load: str) -> None:
         """Add one .md file, or every .md file in a folder, following links."""
@@ -170,14 +184,15 @@ class _Scanner:
                 if d not in NOT_WALKED and not os.path.isjunction(folder / d)
             )
 
-    def settings(self) -> None:
-        """List settings files, weakest first."""
+    def settings(self) -> dict:
+        """List settings files and merge the keys the scan needs, weakest first."""
         project = self.start / ".claude" / "settings.json"
         local = self.local_settings_dir() / ".claude" / "settings.local.json"
         managed = [
             self.managed_dir / "managed-settings.json",
             *sorted((self.managed_dir / "managed-settings.d").glob("*.json")),
         ]
+        merged: dict = {}
         for path, source in [
             (self.user_dir / "settings.json", "user"),
             (project, "project"),
@@ -185,14 +200,23 @@ class _Scanner:
             *((path, "managed") for path in managed),
         ]:
             self.add(path, source, "settings", "indirect")
-            if path in self.files:
-                self.read_json(path)
+            if path not in self.files:
+                continue
+            merged |= self.read_json(path)
+        return merged
 
     def local_settings_dir(self) -> Path:
         # Claude Code keeps this file at the repo root, except in these cases.
         if self.repo is None or os.name == "nt" or self.repo == Path.home():
             return self.start
         return _main_checkout(self.repo)
+
+    def memory(self) -> None:
+        project = _main_checkout(self.repo) if self.repo else self.start
+        slug = re.sub(r"[^a-zA-Z0-9]", "-", str(project))
+        folder = self.user_dir / "projects" / slug / "memory"
+        self.add(folder / "MEMORY.md", "user", "memory", "start")
+        self.markdown(folder, "user", "memory", "on_demand")
 
 
 def _default_user_dir() -> Path:
@@ -234,3 +258,17 @@ def _frontmatter(text: str) -> dict[str, str]:
         if match := re.match(r"([\w-]+):(?:\s+(.*))?$", line):
             keys[match[1]] = (match[2] or "").split(" #")[0].strip().lower()
     return {}
+
+
+def _imports(text: str, folder: Path) -> list[Path]:
+    targets = []
+    for raw in IMPORT.findall(CODE.sub("", text)):
+        name = raw.replace("\\ ", " ")
+        if "\\" in name:  # Claude Code does not load backslash paths
+            continue
+        for candidate in (name, name.rstrip(".,;:!?)")):
+            path = Path(os.path.normpath(folder / Path(candidate).expanduser()))
+            if os.path.isfile(path):
+                targets.append(path)
+                break
+    return targets

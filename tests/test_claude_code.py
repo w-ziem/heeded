@@ -120,3 +120,71 @@ def test_agents_md_replaces_missing_claude_md(setup):
 
     assert found["code/repo/AGENTS.md"] == ("project", "instructions", START)
     assert found["code/repo/app/AGENTS.md"] == ("project", "instructions", ON_DEMAND)
+
+
+# Imports
+
+
+def test_import_is_relative_to_the_importing_file(setup):
+    setup.write("code/repo/CLAUDE.md", "See @docs/rules.md, then work.")
+    setup.write("code/repo/docs/rules.md", "@more.md")
+    setup.write("code/repo/docs/more.md")
+
+    assert set(setup.found()) == {
+        "code/repo/CLAUDE.md",
+        "code/repo/docs/rules.md",
+        "code/repo/docs/more.md",
+    }
+
+
+def test_import_stops_after_four_hops(setup):
+    setup.write("code/repo/CLAUDE.md", "@1.md")
+    for n in range(1, 6):
+        setup.write(f"code/repo/{n}.md", f"@{n + 1}.md")
+
+    found = setup.found()
+
+    assert "code/repo/4.md" in found
+    assert "code/repo/5.md" not in found
+
+
+def test_import_cycle(setup):
+    setup.write("code/repo/CLAUDE.md", "@other.md")
+    setup.write("code/repo/other.md", "@CLAUDE.md")
+
+    assert len(setup.scan().files) == 2
+
+
+def test_import_in_code_or_plain_mention_is_not_an_import(setup):
+    setup.write("code/repo/a.md")
+    setup.write(
+        "code/repo/CLAUDE.md", "`@a.md`\n\n```\n@a.md\n```\nAsk @someone or me@a.md"
+    )
+
+    inventory = setup.scan()
+
+    assert len(inventory.files) == 1
+    assert inventory.warnings == []
+
+
+# Memory
+
+
+def test_memory(setup):
+    slug = "".join(c if c.isalnum() and c.isascii() else "-" for c in str(setup.repo))
+    setup.write(f".claude/projects/{slug}/memory/MEMORY.md")
+    setup.write(f".claude/projects/{slug}/memory/topic.md")
+    setup.write(".claude/projects/other/memory/MEMORY.md")
+
+    assert setup.found() == {
+        f".claude/projects/{slug}/memory/MEMORY.md": ("user", "memory", START),
+        f".claude/projects/{slug}/memory/topic.md": ("user", "memory", ON_DEMAND),
+    }
+
+
+def test_disabled_memory_is_not_listed(setup):
+    slug = "".join(c if c.isalnum() and c.isascii() else "-" for c in str(setup.repo))
+    setup.write(f".claude/projects/{slug}/memory/MEMORY.md")
+    setup.write(".claude/settings.json", {"autoMemoryEnabled": False})
+
+    assert set(setup.found()) == {".claude/settings.json"}
