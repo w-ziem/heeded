@@ -65,6 +65,8 @@ class _Scanner:
         if settings.get("autoMemoryEnabled") is not False:
             self.memory()
         self.installed_plugins(settings["enabledPlugins"])
+        self.synced_plugins(settings["enabledPlugins"])
+        self.synced_skills()
 
     # Reading
 
@@ -124,8 +126,8 @@ class _Scanner:
 
     def skills(self, folder: Path, source: str, load: str) -> None:
         for child in self.children(folder):
-            # Dot folders are Claude Code's trash.
-            if child.name.startswith("."):
+            # Dot folders are Claude Code's trash; "synced" is read from its manifest.
+            if child.name.startswith(".") or child.name == "synced":
                 continue
             if not child.exists():
                 self.warn(child, "broken link")
@@ -278,12 +280,59 @@ class _Scanner:
         except (AttributeError, KeyError, TypeError):
             self.warn(path, "unknown format")
 
-    def plugin(self, root: Path, name: str, plugin_id: str, enabled: dict) -> None:
+    def synced_plugins(self, enabled: dict) -> None:
+        """Plugins downloaded from the claude.ai account. The layout is undocumented."""
+        folder, manifest = self.synced_manifest("plugins")
+        if folder is None:
+            return
+        try:
+            for entry in manifest["plugins"]:
+                generation = entry.get("generation", 1)
+                suffix = f"~g{generation}" if generation > 1 else ""
+                self.plugin(folder / (entry["name"] + suffix), None, None, enabled)
+        except (AttributeError, KeyError, TypeError):
+            self.warn(folder / "manifest.json", "unknown format")
+
+    def synced_skills(self) -> None:
+        folder, manifest = self.synced_manifest("skills")
+        if folder is None:
+            return
+        try:
+            for entry in manifest["skills"]:
+                path = folder / entry["name"] / "SKILL.md"
+                if not path.exists():
+                    self.warn(path, "listed in manifest.json but missing")
+                self.add(path, "claude.ai", "skill", "description")
+        except (KeyError, TypeError):
+            self.warn(folder / "manifest.json", "unknown format")
+
+    def synced_manifest(self, name: str) -> tuple[Path | None, dict]:
+        accounts = []
+        for folder in self.children(self.user_dir / name / "synced"):
+            if folder.is_dir() and not folder.name.startswith("."):
+                manifest = self.read_json(folder / "manifest.json")
+                if manifest:
+                    accounts.append((folder, manifest))
+        if not accounts:
+            return None, {}
+        if len(accounts) > 1:
+            self.warn(
+                self.user_dir / name / "synced",
+                "more than one claude.ai account, using the most recently synced one",
+            )
+        return max(accounts, key=lambda a: str(a[1].get("lastUpdated", "")))
+
+    def plugin(
+        self, root: Path, name: str | None, plugin_id: str | None, enabled: dict
+    ) -> None:
         if not root.is_dir():
             self.warn(root, "plugin folder is missing")
             return
         manifest_path = root / ".claude-plugin" / "plugin.json"
         manifest = self.read_json(manifest_path) if manifest_path.exists() else {}
+        # A synced plugin's folder can be a bare UUID, so its name is in the manifest.
+        name = name or manifest.get("name", root.name)
+        plugin_id = plugin_id or f"{name}@synced"
         if enabled.get(plugin_id, manifest.get("defaultEnabled", True)) is False:
             return
 

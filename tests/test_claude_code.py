@@ -325,3 +325,52 @@ def test_plugin_custom_paths(setup):
         f"{root}/my-hooks.json",
         f"{root}/.claude-plugin/plugin.json",
     }
+
+
+# claude.ai
+
+
+def test_synced_plugins_use_the_generation_from_the_manifest(setup):
+    account = ".claude/plugins/synced/account"
+    setup.write(f"{account}/tender/skills/t/SKILL.md")
+    setup.write(f"{account}/tender~g2/skills/t/SKILL.md")
+    setup.write(f"{account}/3eb1-uuid/skills/h/SKILL.md")
+    setup.write(f"{account}/3eb1-uuid/.claude-plugin/plugin.json", {"name": "human"})
+    setup.write(
+        f"{account}/manifest.json",
+        {"plugins": [{"name": "tender", "generation": 2}, {"name": "3eb1-uuid"}]},
+    )
+
+    found = setup.found()
+
+    assert set(found) == {
+        f"{account}/tender~g2/skills/t/SKILL.md",
+        f"{account}/3eb1-uuid/skills/h/SKILL.md",
+    }
+    assert found[f"{account}/3eb1-uuid/skills/h/SKILL.md"][0] == "plugin:human"
+
+    setup.write(".claude/settings.json", {"enabledPlugins": {"human@synced": False}})
+    assert f"{account}/3eb1-uuid/skills/h/SKILL.md" not in setup.found()
+
+
+def test_synced_skills(setup):
+    account = ".claude/skills/synced/account"
+    setup.write(f"{account}/pdf/SKILL.md")
+    setup.write(f"{account}/removed/SKILL.md")
+    setup.write(f"{account}/manifest.json", {"skills": [{"name": "pdf"}]})
+
+    assert setup.found() == {
+        f"{account}/pdf/SKILL.md": ("claude.ai", "skill", "description")
+    }
+
+
+def test_unreadable_manifests_are_warnings(setup):
+    setup.write(".claude/CLAUDE.md")
+    setup.write(".claude/plugins/synced/account/manifest.json", "{")
+    setup.write(".claude/skills/synced/account/manifest.json", {"items": []})
+    setup.write(".claude/plugins/installed_plugins.json", {"plugins": ["x"]})
+
+    inventory = setup.scan()
+
+    assert len(inventory.files) == 1
+    assert len(inventory.warnings) == 3
