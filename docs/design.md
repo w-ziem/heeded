@@ -28,7 +28,7 @@ Zasada to **drabina dowodów**: zaczynasz od najtańszego dowodu i idziesz wyże
 
 | Krok | Co robi | Model |
 |---|---|---|
-| Skan | Czyta setup od miejsca uruchomienia: projekt, local, user. Porównuje go z tym, co według historii dotarło do agenta, w tym z tekstami z hooków i pluginów | nie |
+| Skan | Czyta setup od miejsca uruchomienia: managed, projekt, local, user. Porównuje go z tym, co według historii dotarło do agenta, w tym z tekstami z hooków i pluginów | nie |
 | Pliki | Własny linter oraz wbudowane `/skill-doctor` i `/doctor prompt-audit` | tylko `prompt-audit` |
 | Karta sprawdzenia | LLM tłumaczy regułę na kartę. Użytkownik ją widzi i może poprawić | raz na regułę |
 | Historia | Kod szuka okazji we wszystkich sesjach i ocenia, co umie | nie |
@@ -39,7 +39,7 @@ Przykład dla „nie commituj bez prośby”: okazją jest wywołanie `git commi
 
 ## Wersja 1
 
-- [ ] **Etap 1, skan i linter.** Pięć sprawdzeń: nieistniejąca ścieżka, nieistniejąca komenda, hook wskazujący na brakujący skrypt, liczba tokenów na regułę, powtórzona reguła. Gotowe, gdy raport z mojego setupu pokazuje też teksty wstrzykiwane przez pluginy.
+- [ ] **Etap 1, skan i linter.** Najpierw lista plików setupu z długością i momentem wczytania (`heeded scan`). Potem pięć sprawdzeń: nieistniejąca ścieżka, nieistniejąca komenda, hook wskazujący na brakujący skrypt, liczba tokenów na regułę, powtórzona reguła. Gotowe, gdy raport z mojego setupu pokazuje też teksty wstrzykiwane przez pluginy.
 - [ ] **Etap 2, raport z historii.** Okazje, naruszenia, cytaty, kandydaci na hook (łamana i sprawdzalna kodem), nieużywane hooki i serwery MCP. Gotowe, gdy na około 50 ręcznie oznaczonych przypadkach znam zgodność sędziego ze mną.
 - [ ] **Etap 3, mały eksperyment** dla jednej reguły. Gotowe, gdy daje werdykt z przedziałem niepewności i mieści się w limicie kosztu.
 
