@@ -51,9 +51,9 @@ class _Scanner:
         self.user_dir = user_dir
         self.managed_dir = managed_dir
         self.above = _ancestors(start)
-        self.repo = next((d for d in self.above if (d / ".git").exists()), None)
         self.files: dict[Path, SetupFile] = {}
         self.warnings: list[str] = []
+        self.repo = next((d for d in self.above if self.exists(d / ".git")), None)
 
     def run(self) -> None:
         # Order matters: the first source to claim a path keeps it, so ~/.claude
@@ -77,9 +77,7 @@ class _Scanner:
     ) -> None:
         if path in self.files:
             return
-        if not os.path.isfile(path):
-            if os.path.lexists(path) and not os.path.exists(path):
-                self.warn(path, "broken link")
+        if not self.exists(path) or not os.path.isfile(path):
             return
         try:
             text = path.read_text(encoding="utf-8-sig", errors="replace")
@@ -131,10 +129,21 @@ class _Scanner:
             # Dot folders are Claude Code's trash; "synced" is read from its manifest.
             if child.name.startswith(".") or child.name == "synced":
                 continue
-            if not child.exists():
-                self.warn(child, "broken link")
-                continue
-            self.add(child / "SKILL.md", source, "skill", load)
+            if self.exists(child):
+                self.add(child / "SKILL.md", source, "skill", load)
+
+    def exists(self, path: Path) -> bool:
+        """Like Path.exists(), but reports a denied path or a broken link."""
+        try:
+            os.stat(path)
+        except (FileNotFoundError, NotADirectoryError):
+            if os.path.lexists(path):
+                self.warn(path, "broken link")
+            return False
+        except OSError as error:
+            self.warn(path, error.strerror or "cannot read")
+            return False
+        return True
 
     def children(self, folder: Path) -> list[Path]:
         try:
@@ -158,7 +167,9 @@ class _Scanner:
         return data
 
     def warn(self, path: Path | str, reason: str) -> None:
-        self.warnings.append(f"{path}: {reason}")
+        warning = f"{path}: {reason}"
+        if warning not in self.warnings:
+            self.warnings.append(warning)
 
     def walk_error(self, error: OSError) -> None:
         if not isinstance(error, (FileNotFoundError, NotADirectoryError)):
@@ -258,10 +269,24 @@ class _Scanner:
         # Claude Code keeps this file at the repo root, except in these cases.
         if self.repo is None or os.name == "nt" or self.repo == Path.home():
             return self.start
-        return _main_checkout(self.repo)
+        return self.main_checkout(self.repo)
+
+    def main_checkout(self, repo: Path) -> Path:
+        """The main checkout when `repo` is a git worktree, else `repo` itself."""
+        git = repo / ".git"
+        if not os.path.isfile(git):
+            return repo
+        try:
+            text = git.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            self.warn(git, "cannot read")
+            return repo
+        target = text.removeprefix("gitdir:").strip()
+        git_dir = Path(os.path.normpath(repo / target))
+        return git_dir.parents[2] if git_dir.parent.name == "worktrees" else repo
 
     def memory(self) -> None:
-        project = _main_checkout(self.repo) if self.repo else self.start
+        project = self.main_checkout(self.repo) if self.repo else self.start
         slug = re.sub(r"[^a-zA-Z0-9]", "-", str(project))
         folder = self.user_dir / "projects" / slug / "memory"
         self.add(folder / "MEMORY.md", "user", "memory", "start")
@@ -271,7 +296,7 @@ class _Scanner:
 
     def installed_plugins(self, enabled: dict) -> None:
         path = self.user_dir / "plugins" / "installed_plugins.json"
-        if not path.exists():
+        if not self.exists(path):
             return
         try:
             for plugin_id, installs in self.read_json(path).get("plugins", {}).items():
@@ -304,7 +329,7 @@ class _Scanner:
         try:
             for entry in manifest["skills"]:
                 path = folder / entry["name"] / "SKILL.md"
-                if not path.exists():
+                if not os.path.exists(path):
                     self.warn(path, "listed in manifest.json but missing")
                 self.add(path, "claude.ai", "skill", "description")
         except (KeyError, TypeError):
@@ -313,7 +338,7 @@ class _Scanner:
     def synced_manifest(self, name: str) -> tuple[Path | None, dict]:
         accounts = []
         for folder in self.children(self.user_dir / name / "synced"):
-            if folder.is_dir() and not folder.name.startswith("."):
+            if os.path.isdir(folder) and not folder.name.startswith("."):
                 manifest = self.read_json(folder / "manifest.json")
                 if manifest:
                     accounts.append((folder, manifest))
@@ -329,11 +354,11 @@ class _Scanner:
     def plugin(
         self, root: Path, name: str | None, plugin_id: str | None, enabled: dict
     ) -> None:
-        if not root.is_dir():
+        if not os.path.isdir(root):
             self.warn(root, "plugin folder is missing")
             return
         manifest_path = root / ".claude-plugin" / "plugin.json"
-        manifest = self.read_json(manifest_path) if manifest_path.exists() else {}
+        manifest = self.read_json(manifest_path) if self.exists(manifest_path) else {}
         # A synced plugin's folder can be a bare UUID, so its name is in the manifest.
         name = name or manifest.get("name", root.name)
         plugin_id = plugin_id or f"{name}@synced"
@@ -345,7 +370,7 @@ class _Scanner:
         for folder in [root / "skills", *(root / p for p in extra_skills)]:
             self.add(folder / "SKILL.md", source, "skill", "description")
             self.skills(folder, source, "description")
-        if not extra_skills and not (root / "skills").is_dir():
+        if not extra_skills and not os.path.isdir(root / "skills"):
             self.add(root / "SKILL.md", source, "skill", "description")
 
         commands = manifest.get("commands", "commands")
@@ -379,16 +404,6 @@ def _default_managed_dir() -> Path:
 def _ancestors(start: Path) -> list[Path]:
     """The folder and everything above it, without the filesystem root."""
     return [start, *start.parents][:-1]
-
-
-def _main_checkout(repo: Path) -> Path:
-    """The main checkout when `repo` is a git worktree, else `repo` itself."""
-    git = repo / ".git"
-    if not git.is_file():
-        return repo
-    target = git.read_text(encoding="utf-8").removeprefix("gitdir:").strip()
-    git_dir = Path(os.path.normpath(repo / target))
-    return git_dir.parents[2] if git_dir.parent.name == "worktrees" else repo
 
 
 def _frontmatter(text: str) -> dict[str, str]:

@@ -1,3 +1,5 @@
+import os
+
 import pytest
 
 START = "start"
@@ -431,3 +433,73 @@ def test_unreadable_manifests_are_warnings(setup):
 
     assert len(inventory.files) == 1
     assert len(inventory.warnings) == 3
+
+
+# Read errors
+
+
+@pytest.fixture
+def deny(monkeypatch):
+    """Make the system refuse access to every path with the given name."""
+    real_stat = os.stat
+
+    def deny(name):
+        def stat(path, *args, **kwargs):
+            if os.path.basename(path) == name:
+                raise PermissionError(13, "Permission denied", str(path))
+            return real_stat(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "stat", stat)
+
+    return deny
+
+
+@pytest.mark.parametrize(
+    "locked",
+    [
+        ".claude/skills/locked/SKILL.md",
+        ".claude/skills/other/locked",
+        "code/repo/.claude/rules/locked/a.md",
+    ],
+)
+def test_denied_path_does_not_stop_the_scan(setup, deny, locked):
+    setup.write("code/repo/CLAUDE.md")
+    setup.write(locked)
+    deny("locked")
+
+    assert "code/repo/CLAUDE.md" in setup.found()
+
+
+@pytest.mark.parametrize("name", ["CLAUDE.md", ".git", "installed_plugins.json"])
+def test_denied_known_path_is_a_warning(setup, deny, name):
+    setup.write("code/repo/CLAUDE.md")
+    setup.write(".claude/rules/a.md")
+    setup.write(".claude/plugins/installed_plugins.json", {"plugins": {}})
+    deny(name)
+
+    inventory = setup.scan()
+
+    assert any(f.path.name == "a.md" for f in inventory.files)
+    assert any(f"{name}: Permission denied" in w for w in inventory.warnings)
+
+
+def test_unreadable_git_file_is_a_warning(setup):
+    setup.write("code/repo/CLAUDE.md")
+    (setup.repo / ".git").rmdir()
+    (setup.repo / ".git").write_bytes(b"gitdir: \xb3")
+
+    inventory = setup.scan()
+
+    assert len(inventory.files) == 1
+    assert ".git: cannot read" in inventory.warnings[0]
+
+
+def test_worktree_uses_the_memory_of_the_main_checkout(setup):
+    slug = "".join(c if c.isalnum() and c.isascii() else "-" for c in str(setup.repo))
+    setup.write(f".claude/projects/{slug}/memory/MEMORY.md")
+    main = setup.repo.as_posix()
+    setup.write("code/tree/.git", f"gitdir: {main}/.git/worktrees/tree\n")
+
+    assert set(setup.found("code/tree")) == {
+        f".claude/projects/{slug}/memory/MEMORY.md"
+    }
