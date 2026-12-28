@@ -386,6 +386,30 @@ def test_plugin_custom_paths(setup):
     }
 
 
+def test_broken_plugin_does_not_hide_the_next_one(setup):
+    setup.write("cache/bad/.claude-plugin/plugin.json", {"commands": {"x": "text"}})
+    setup.write("cache/bad/skills/s/SKILL.md")
+    setup.write("cache/good/skills/s/SKILL.md")
+    path = str(setup.root / "cache")
+    setup.write(
+        ".claude/plugins/installed_plugins.json",
+        {
+            "plugins": {
+                "no-path@m": [{"scope": "user"}],
+                "no-list@m": 5,
+                "bad@m": [{"installPath": f"{path}/bad"}],
+                "good@m": [{"installPath": f"{path}/good"}],
+            }
+        },
+    )
+
+    inventory = setup.scan()
+
+    assert {f.source for f in inventory.files} == {"plugin:bad", "plugin:good"}
+    assert len(inventory.warnings) == 3
+    assert any("plugin.json: unknown format" in w for w in inventory.warnings)
+
+
 # claude.ai
 
 
@@ -421,6 +445,20 @@ def test_synced_skills(setup):
     assert setup.found() == {
         f"{account}/pdf/SKILL.md": ("claude.ai", "skill", "description")
     }
+
+
+def test_broken_synced_entry_does_not_hide_the_next_one(setup):
+    skills = ".claude/skills/synced/account"
+    plugins = ".claude/plugins/synced/account"
+    setup.write(f"{skills}/pdf/SKILL.md")
+    setup.write(f"{skills}/manifest.json", {"skills": [{"id": 1}, {"name": "pdf"}]})
+    setup.write(f"{plugins}/tool/skills/t/SKILL.md")
+    setup.write(f"{plugins}/manifest.json", {"plugins": ["x", {"name": "tool"}]})
+
+    inventory = setup.scan()
+
+    assert len(inventory.files) == 2
+    assert len(inventory.warnings) == 2
 
 
 def test_unreadable_manifests_are_warnings(setup):

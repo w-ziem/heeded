@@ -298,58 +298,67 @@ class _Scanner:
         path = self.user_dir / "plugins" / "installed_plugins.json"
         if not self.exists(path):
             return
-        try:
-            for plugin_id, installs in self.read_json(path).get("plugins", {}).items():
-                for install in installs:
-                    project = install.get("projectPath")
-                    if project and Path(project) not in (self.start, self.repo):
-                        continue
-                    name = plugin_id.split("@")[0]
-                    self.plugin(Path(install["installPath"]), name, plugin_id, enabled)
-        except (AttributeError, KeyError, TypeError):
+        plugins = self.read_json(path).get("plugins", {})
+        if not isinstance(plugins, dict):
             self.warn(path, "unknown format")
+            return
+        for plugin_id, installs in plugins.items():
+            for install in installs if isinstance(installs, list) else [installs]:
+                try:
+                    root = Path(install["installPath"])
+                    project = install.get("projectPath")
+                    elsewhere = project and Path(project) not in (self.start, self.repo)
+                except (AttributeError, KeyError, TypeError):
+                    self.warn(path, f"unknown format of {plugin_id}")
+                    continue
+                if not elsewhere:
+                    self.plugin(root, plugin_id.split("@")[0], plugin_id, enabled)
 
     def synced_plugins(self, enabled: dict) -> None:
         """Plugins downloaded from the claude.ai account. The layout is undocumented."""
-        folder, manifest = self.synced_manifest("plugins")
-        if folder is None:
-            return
-        try:
-            for entry in manifest["plugins"]:
+        folder, entries = self.synced_entries("plugins")
+        for entry in entries:
+            try:
                 generation = entry.get("generation", 1)
                 suffix = f"~g{generation}" if generation > 1 else ""
-                self.plugin(folder / (entry["name"] + suffix), None, None, enabled)
-        except (AttributeError, KeyError, TypeError):
-            self.warn(folder / "manifest.json", "unknown format")
+                root = folder / (entry["name"] + suffix)
+            except (AttributeError, KeyError, TypeError):
+                self.warn(folder / "manifest.json", "unknown format of an entry")
+                continue
+            self.plugin(root, None, None, enabled)
 
     def synced_skills(self) -> None:
-        folder, manifest = self.synced_manifest("skills")
-        if folder is None:
-            return
-        try:
-            for entry in manifest["skills"]:
+        folder, entries = self.synced_entries("skills")
+        for entry in entries:
+            try:
                 path = folder / entry["name"] / "SKILL.md"
-                if not os.path.exists(path):
-                    self.warn(path, "listed in manifest.json but missing")
-                self.add(path, "claude.ai", "skill", "description")
-        except (KeyError, TypeError):
-            self.warn(folder / "manifest.json", "unknown format")
+            except (KeyError, TypeError):
+                self.warn(folder / "manifest.json", "unknown format of an entry")
+                continue
+            if not os.path.exists(path):
+                self.warn(path, "listed in manifest.json but missing")
+            self.add(path, "claude.ai", "skill", "description")
 
-    def synced_manifest(self, name: str) -> tuple[Path | None, dict]:
+    def synced_entries(self, name: str) -> tuple[Path, list]:
+        """The synced account folder and what its manifest lists."""
+        synced = self.user_dir / name / "synced"
         accounts = []
-        for folder in self.children(self.user_dir / name / "synced"):
+        for folder in self.children(synced):
             if os.path.isdir(folder) and not folder.name.startswith("."):
                 manifest = self.read_json(folder / "manifest.json")
-                if manifest:
+                if isinstance(manifest.get(name), list):
                     accounts.append((folder, manifest))
+                elif manifest:
+                    self.warn(folder / "manifest.json", "unknown format")
         if not accounts:
-            return None, {}
+            return synced, []
         if len(accounts) > 1:
             self.warn(
-                self.user_dir / name / "synced",
+                synced,
                 "more than one claude.ai account, using the most recently synced one",
             )
-        return max(accounts, key=lambda a: str(a[1].get("lastUpdated", "")))
+        folder, manifest = max(accounts, key=lambda a: str(a[1].get("lastUpdated", "")))
+        return folder, manifest[name]
 
     def plugin(
         self, root: Path, name: str | None, plugin_id: str | None, enabled: dict
@@ -375,7 +384,10 @@ class _Scanner:
 
         commands = manifest.get("commands", "commands")
         if isinstance(commands, dict):
-            commands = [c.get("source") for c in commands.values()]
+            entries = commands.values()
+            if not all(isinstance(entry, dict) for entry in entries):
+                self.warn(manifest_path, "unknown format of commands")
+            commands = [e.get("source") for e in entries if isinstance(e, dict)]
         for path in _strings(commands):
             self.markdown(root / path, source, "command", "description")
         for path in _strings(manifest.get("agents", "agents")):
