@@ -397,7 +397,8 @@ def _frontmatter(text: str) -> dict[str, str]:
         if line.strip() == "---":
             return keys
         if match := re.match(r"([\w-]+):(?:\s+(.*))?$", line):
-            keys[match[1]] = (match[2] or "").split(" #")[0].strip().lower()
+            value = (match[2] or "").split(" #")[0].strip()
+            keys[match[1]] = value.strip("\"'").lower()
     return {}
 
 

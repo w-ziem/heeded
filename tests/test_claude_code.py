@@ -230,6 +230,14 @@ def test_skills_commands_and_agents(setup):
     }
 
 
+def test_quoted_flag_hides_a_skill_from_the_model(setup):
+    setup.write(
+        ".claude/skills/a/SKILL.md", '---\ndisable-model-invocation: "true"\n---\n'
+    )
+
+    assert setup.found()[".claude/skills/a/SKILL.md"][2] == "manual"
+
+
 def test_linked_skill_is_listed_under_the_path_the_agent_sees(setup):
     setup.write(".agents/skills/plan/SKILL.md", "12345")
     setup.link(".claude/skills/plan", ".agents/skills/plan")
