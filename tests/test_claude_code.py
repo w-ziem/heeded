@@ -173,6 +173,14 @@ def test_import_in_code_or_plain_mention_is_not_an_import(setup):
     assert inventory.warnings == []
 
 
+def test_tilde_in_prose_does_not_stop_the_scan(setup, monkeypatch):
+    # With a different user name, expanding "~5" fails on Windows as on Linux.
+    monkeypatch.setenv("USERNAME", "somebody")
+    setup.write("code/repo/CLAUDE.md", "costs @~5 ms")
+
+    assert len(setup.scan().files) == 1
+
+
 # Memory
 
 

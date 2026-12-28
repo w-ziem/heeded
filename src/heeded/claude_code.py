@@ -408,7 +408,7 @@ def _imports(text: str, folder: Path) -> list[Path]:
         if "\\" in name:  # Claude Code does not load backslash paths
             continue
         for candidate in (name, name.rstrip(".,;:!?)")):
-            path = Path(os.path.normpath(folder / Path(candidate).expanduser()))
+            path = Path(os.path.normpath(folder / os.path.expanduser(candidate)))
             if os.path.isfile(path):
                 targets.append(path)
                 break
