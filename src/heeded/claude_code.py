@@ -27,10 +27,9 @@ PROJECT_INSTRUCTIONS = ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md")
 NOT_WALKED = {".git", "node_modules", ".venv", ".claude"}
 
 MAX_IMPORT_DEPTH = 4
-CODE = re.compile(
-    r"^ {0,3}(```|~~~).*?(?:^ {0,3}\1[^\n]*$|\Z)|(`+)(?:(?!\n\n)[^`])+\2",
-    re.MULTILINE | re.DOTALL,
-)
+# A code block fence, also inside a list item or a quote.
+FENCE = re.compile(r"\s*(?:(?:>|[-*+]|\d+[.)])\s+)*(`{3,}|~{3,})(.*)")
+CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)(?:(?!\n\s*\n).)+?(?<!`)\1(?!`)", re.DOTALL)
 IMPORT = re.compile(r"(?<!\S)@((?:\\ |\S)+)")
 
 
@@ -407,9 +406,27 @@ def _frontmatter(text: str) -> dict[str, str]:
     return {}
 
 
+def _without_code(text: str) -> str:
+    kept = []
+    fence = ""
+    for line in text.splitlines():
+        match = FENCE.match(line)
+        if fence:
+            # Only a fence of the same kind, at least as long, closes the block.
+            if match and match[1].startswith(fence) and not match[2].strip():
+                fence = ""
+            kept.append("")
+        elif match and not (match[1][0] == "`" and "`" in match[2]):
+            fence = match[1]
+            kept.append("")
+        else:
+            kept.append(line)
+    return CODE_SPAN.sub("`", "\n".join(kept))
+
+
 def _imports(text: str, folder: Path) -> list[Path]:
     targets = []
-    for raw in IMPORT.findall(CODE.sub("", text)):
+    for raw in IMPORT.findall(_without_code(text)):
         name = raw.replace("\\ ", " ")
         if "\\" in name:  # Claude Code does not load backslash paths
             continue

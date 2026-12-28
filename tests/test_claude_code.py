@@ -1,3 +1,5 @@
+import pytest
+
 START = "start"
 ON_DEMAND = "on_demand"
 
@@ -194,6 +196,30 @@ def test_tilde_in_prose_does_not_stop_the_scan(setup, monkeypatch):
     setup.write("code/repo/CLAUDE.md", "costs @~5 ms")
 
     assert len(setup.scan().files) == 1
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "````\n```py\n@a.md\n```\n````",
+        "- step\n\n    ```\n    @a.md\n\n    more\n    ```",
+        "~~~\n```\n@a.md\n~~~",
+        "``` ` @a.md ```",
+        "```\nnever closed\n\n@a.md",
+    ],
+)
+def test_import_in_unusual_code_is_not_an_import(setup, text):
+    setup.write("code/repo/a.md")
+    setup.write("code/repo/CLAUDE.md", text)
+
+    assert len(setup.scan().files) == 1
+
+
+def test_import_after_code_still_counts(setup):
+    setup.write("code/repo/a.md")
+    setup.write("code/repo/CLAUDE.md", "```\ncode\n```\nRun `x`, see @a.md")
+
+    assert len(setup.scan().files) == 2
 
 
 # Memory
