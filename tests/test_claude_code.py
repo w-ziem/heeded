@@ -1,3 +1,7 @@
+import os
+
+import pytest
+
 START = "start"
 ON_DEMAND = "on_demand"
 
@@ -128,6 +132,21 @@ def test_agents_md_replaces_missing_claude_md(setup):
     assert found["code/repo/app/AGENTS.md"] == ("project", "instructions", ON_DEMAND)
 
 
+def test_nested_agents_md_is_ignored_next_to_an_imported_claude_md(setup):
+    setup.write("code/repo/AGENTS.md", "@app/CLAUDE.md")
+    setup.write("code/repo/app/CLAUDE.md")
+    setup.write("code/repo/app/AGENTS.md")
+
+    assert "code/repo/app/AGENTS.md" not in setup.found()
+
+
+def test_nested_agents_md_is_listed_next_to_rules_only(setup):
+    setup.write("code/repo/app/AGENTS.md")
+    setup.write("code/repo/app/.claude/rules/a.md")
+
+    assert "code/repo/app/AGENTS.md" in setup.found()
+
+
 # Imports
 
 
@@ -171,6 +190,78 @@ def test_import_in_code_or_plain_mention_is_not_an_import(setup):
 
     assert len(inventory.files) == 1
     assert inventory.warnings == []
+
+
+def test_import_reached_twice_uses_the_earliest_load(setup):
+    setup.write(
+        ".claude/rules/scoped.md", "---\npaths: src\n---\n@../../code/repo/shared.md"
+    )
+    setup.write("code/repo/CLAUDE.md", "@shared.md")
+    setup.write("code/repo/shared.md")
+
+    assert setup.found()["code/repo/shared.md"] == ("project", "instructions", START)
+
+
+def test_import_reached_twice_uses_the_shortest_route(setup):
+    setup.write("code/repo/CLAUDE.md", "@1.md @x.md")
+    setup.write("code/repo/1.md", "@2.md")
+    setup.write("code/repo/2.md", "@3.md")
+    setup.write("code/repo/3.md", "@x.md")
+    setup.write("code/repo/x.md", "@y.md")
+    setup.write("code/repo/y.md")
+
+    assert "code/repo/y.md" in setup.found()
+
+
+def test_imported_rule_stays_a_rule(setup):
+    setup.write("code/repo/CLAUDE.md", "@.claude/rules/a.md")
+    setup.write("code/repo/.claude/rules/a.md")
+
+    assert setup.found()["code/repo/.claude/rules/a.md"] == ("project", "rule", START)
+
+
+def test_import_inherits_source_and_load(setup):
+    setup.write("code/repo/CLAUDE.local.md", "@mine.md")
+    setup.write("code/repo/mine.md")
+    setup.write("code/repo/app/CLAUDE.md", "@app.md")
+    setup.write("code/repo/app/app.md")
+
+    found = setup.found()
+
+    assert found["code/repo/mine.md"] == ("local", "instructions", START)
+    assert found["code/repo/app/app.md"] == ("project", "instructions", ON_DEMAND)
+
+
+def test_tilde_in_prose_does_not_stop_the_scan(setup, monkeypatch):
+    # With a different user name, expanding "~5" fails on Windows as on Linux.
+    monkeypatch.setenv("USERNAME", "somebody")
+    setup.write("code/repo/CLAUDE.md", "costs @~5 ms")
+
+    assert len(setup.scan().files) == 1
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "````\n```py\n@a.md\n```\n````",
+        "- step\n\n    ```\n    @a.md\n\n    more\n    ```",
+        "~~~\n```\n@a.md\n~~~",
+        "``` ` @a.md ```",
+        "```\nnever closed\n\n@a.md",
+    ],
+)
+def test_import_in_unusual_code_is_not_an_import(setup, text):
+    setup.write("code/repo/a.md")
+    setup.write("code/repo/CLAUDE.md", text)
+
+    assert len(setup.scan().files) == 1
+
+
+def test_import_after_code_still_counts(setup):
+    setup.write("code/repo/a.md")
+    setup.write("code/repo/CLAUDE.md", "```\ncode\n```\nRun `x`, see @a.md")
+
+    assert len(setup.scan().files) == 2
 
 
 # Memory
@@ -220,6 +311,14 @@ def test_skills_commands_and_agents(setup):
             "description",
         ),
     }
+
+
+def test_quoted_flag_hides_a_skill_from_the_model(setup):
+    setup.write(
+        ".claude/skills/a/SKILL.md", '---\ndisable-model-invocation: "true"\n---\n'
+    )
+
+    assert setup.found()[".claude/skills/a/SKILL.md"][2] == "manual"
 
 
 def test_linked_skill_is_listed_under_the_path_the_agent_sees(setup):
@@ -327,6 +426,30 @@ def test_plugin_custom_paths(setup):
     }
 
 
+def test_broken_plugin_does_not_hide_the_next_one(setup):
+    setup.write("cache/bad/.claude-plugin/plugin.json", {"commands": {"x": "text"}})
+    setup.write("cache/bad/skills/s/SKILL.md")
+    setup.write("cache/good/skills/s/SKILL.md")
+    path = str(setup.root / "cache")
+    setup.write(
+        ".claude/plugins/installed_plugins.json",
+        {
+            "plugins": {
+                "no-path@m": [{"scope": "user"}],
+                "no-list@m": 5,
+                "bad@m": [{"installPath": f"{path}/bad"}],
+                "good@m": [{"installPath": f"{path}/good"}],
+            }
+        },
+    )
+
+    inventory = setup.scan()
+
+    assert {f.source for f in inventory.files} == {"plugin:bad", "plugin:good"}
+    assert len(inventory.warnings) == 3
+    assert any("plugin.json: unknown format" in w for w in inventory.warnings)
+
+
 # claude.ai
 
 
@@ -364,6 +487,20 @@ def test_synced_skills(setup):
     }
 
 
+def test_broken_synced_entry_does_not_hide_the_next_one(setup):
+    skills = ".claude/skills/synced/account"
+    plugins = ".claude/plugins/synced/account"
+    setup.write(f"{skills}/pdf/SKILL.md")
+    setup.write(f"{skills}/manifest.json", {"skills": [{"id": 1}, {"name": "pdf"}]})
+    setup.write(f"{plugins}/tool/skills/t/SKILL.md")
+    setup.write(f"{plugins}/manifest.json", {"plugins": ["x", {"name": "tool"}]})
+
+    inventory = setup.scan()
+
+    assert len(inventory.files) == 2
+    assert len(inventory.warnings) == 2
+
+
 def test_unreadable_manifests_are_warnings(setup):
     setup.write(".claude/CLAUDE.md")
     setup.write(".claude/plugins/synced/account/manifest.json", "{")
@@ -374,3 +511,73 @@ def test_unreadable_manifests_are_warnings(setup):
 
     assert len(inventory.files) == 1
     assert len(inventory.warnings) == 3
+
+
+# Read errors
+
+
+@pytest.fixture
+def deny(monkeypatch):
+    """Make the system refuse access to every path with the given name."""
+    real_stat = os.stat
+
+    def deny(name):
+        def stat(path, *args, **kwargs):
+            if os.path.basename(path) == name:
+                raise PermissionError(13, "Permission denied", str(path))
+            return real_stat(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "stat", stat)
+
+    return deny
+
+
+@pytest.mark.parametrize(
+    "locked",
+    [
+        ".claude/skills/locked/SKILL.md",
+        ".claude/skills/other/locked",
+        "code/repo/.claude/rules/locked/a.md",
+    ],
+)
+def test_denied_path_does_not_stop_the_scan(setup, deny, locked):
+    setup.write("code/repo/CLAUDE.md")
+    setup.write(locked)
+    deny("locked")
+
+    assert "code/repo/CLAUDE.md" in setup.found()
+
+
+@pytest.mark.parametrize("name", ["CLAUDE.md", ".git", "installed_plugins.json"])
+def test_denied_known_path_is_a_warning(setup, deny, name):
+    setup.write("code/repo/CLAUDE.md")
+    setup.write(".claude/rules/a.md")
+    setup.write(".claude/plugins/installed_plugins.json", {"plugins": {}})
+    deny(name)
+
+    inventory = setup.scan()
+
+    assert any(f.path.name == "a.md" for f in inventory.files)
+    assert any(f"{name}: Permission denied" in w for w in inventory.warnings)
+
+
+def test_unreadable_git_file_is_a_warning(setup):
+    setup.write("code/repo/CLAUDE.md")
+    (setup.repo / ".git").rmdir()
+    (setup.repo / ".git").write_bytes(b"gitdir: \xb3")
+
+    inventory = setup.scan()
+
+    assert len(inventory.files) == 1
+    assert ".git: cannot read" in inventory.warnings[0]
+
+
+def test_worktree_uses_the_memory_of_the_main_checkout(setup):
+    slug = "".join(c if c.isalnum() and c.isascii() else "-" for c in str(setup.repo))
+    setup.write(f".claude/projects/{slug}/memory/MEMORY.md")
+    main = setup.repo.as_posix()
+    setup.write("code/tree/.git", f"gitdir: {main}/.git/worktrees/tree\n")
+
+    assert set(setup.found("code/tree")) == {
+        f".claude/projects/{slug}/memory/MEMORY.md"
+    }
