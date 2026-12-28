@@ -52,6 +52,7 @@ class _Scanner:
         self.managed_dir = managed_dir
         self.above = _ancestors(start)
         self.files: dict[Path, SetupFile] = {}
+        self.texts: dict[Path, str] = {}  # instructions and rules, for their imports
         self.warnings: list[str] = []
         self.repo = next((d for d in self.above if self.exists(d / ".git")), None)
 
@@ -63,6 +64,7 @@ class _Scanner:
         self.claude_dir(self.user_dir, "user")
         self.project_above()
         self.project_below()
+        self.imports()
         settings = self.settings()
         if settings.get("autoMemoryEnabled") is not False:
             self.memory()
@@ -72,9 +74,7 @@ class _Scanner:
 
     # Reading
 
-    def add(
-        self, path: Path, source: str, kind: str, load: str, import_depth: int = 0
-    ) -> None:
+    def add(self, path: Path, source: str, kind: str, load: str) -> None:
         if path in self.files:
             return
         if not self.exists(path) or not os.path.isfile(path):
@@ -100,9 +100,30 @@ class _Scanner:
         self.files[path] = SetupFile(
             "claude", source, kind, path, len(text), len(text.splitlines()), load
         )
-        if kind in INSTRUCTIONS and import_depth < MAX_IMPORT_DEPTH:
-            for target in _imports(text, path.parent):
-                self.add(target, source, kind, load, import_depth + 1)
+        if kind in INSTRUCTIONS:
+            self.texts[path] = text
+
+    def imports(self) -> None:
+        """Follow @imports, after every file with its own place is listed.
+
+        Files loaded at start go first and each round is one hop, so a file reached
+        by two routes gets the earliest load and the shortest depth.
+        """
+        for load in ("start", "on_demand"):
+            files = [self.files[path] for path in self.texts]
+            files = [file for file in files if file.load == load]
+            seen = {file.path for file in files}
+            for _ in range(MAX_IMPORT_DEPTH):
+                reached = []
+                for file in files:
+                    for target in _imports(self.texts[file.path], file.path.parent):
+                        if target in seen:
+                            continue
+                        seen.add(target)
+                        self.add(target, file.source, file.kind, load)
+                        if target in self.texts:
+                            reached.append(self.files[target])
+                files = reached
 
     def markdown(self, path: Path, source: str, kind: str, load: str) -> None:
         """Add one .md file, or every .md file in a folder, following links."""

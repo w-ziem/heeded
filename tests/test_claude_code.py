@@ -192,6 +192,46 @@ def test_import_in_code_or_plain_mention_is_not_an_import(setup):
     assert inventory.warnings == []
 
 
+def test_import_reached_twice_uses_the_earliest_load(setup):
+    setup.write(
+        ".claude/rules/scoped.md", "---\npaths: src\n---\n@../../code/repo/shared.md"
+    )
+    setup.write("code/repo/CLAUDE.md", "@shared.md")
+    setup.write("code/repo/shared.md")
+
+    assert setup.found()["code/repo/shared.md"] == ("project", "instructions", START)
+
+
+def test_import_reached_twice_uses_the_shortest_route(setup):
+    setup.write("code/repo/CLAUDE.md", "@1.md @x.md")
+    setup.write("code/repo/1.md", "@2.md")
+    setup.write("code/repo/2.md", "@3.md")
+    setup.write("code/repo/3.md", "@x.md")
+    setup.write("code/repo/x.md", "@y.md")
+    setup.write("code/repo/y.md")
+
+    assert "code/repo/y.md" in setup.found()
+
+
+def test_imported_rule_stays_a_rule(setup):
+    setup.write("code/repo/CLAUDE.md", "@.claude/rules/a.md")
+    setup.write("code/repo/.claude/rules/a.md")
+
+    assert setup.found()["code/repo/.claude/rules/a.md"] == ("project", "rule", START)
+
+
+def test_import_inherits_source_and_load(setup):
+    setup.write("code/repo/CLAUDE.local.md", "@mine.md")
+    setup.write("code/repo/mine.md")
+    setup.write("code/repo/app/CLAUDE.md", "@app.md")
+    setup.write("code/repo/app/app.md")
+
+    found = setup.found()
+
+    assert found["code/repo/mine.md"] == ("local", "instructions", START)
+    assert found["code/repo/app/app.md"] == ("project", "instructions", ON_DEMAND)
+
+
 def test_tilde_in_prose_does_not_stop_the_scan(setup, monkeypatch):
     # With a different user name, expanding "~5" fails on Windows as on Linux.
     monkeypatch.setenv("USERNAME", "somebody")
