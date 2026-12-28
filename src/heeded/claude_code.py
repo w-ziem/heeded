@@ -20,6 +20,9 @@ LOCATIONS = (
 INSTRUCTIONS = {"instructions", "rule"}
 CAPABILITIES = {"skill", "command", "agent"}
 
+# AGENTS.md counts only in the absence of these.
+PROJECT_INSTRUCTIONS = ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md")
+
 # .claude is read through LOCATIONS only: .claude/worktrees can hold whole repo copies.
 NOT_WALKED = {".git", "node_modules", ".venv", ".claude"}
 
@@ -213,9 +216,11 @@ class _Scanner:
                 f.startswith(("CLAUDE", "AGENTS")) for f in files
             )
             if folder != self.start and has_setup:
-                before = len(self.files)
                 self.instructions(folder, "on_demand")
-                if self.uses_agents_md and len(self.files) == before:
+                has_claude_md = any(
+                    os.path.isfile(folder / name) for name in PROJECT_INSTRUCTIONS
+                )
+                if self.uses_agents_md and not has_claude_md:
                     self.agents_md(folder, "on_demand")
                 self.skills(folder / ".claude" / "skills", "project", "on_demand")
             # os.walk skips symlinked folders here, but enters Windows junctions.

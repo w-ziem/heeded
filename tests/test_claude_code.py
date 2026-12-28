@@ -128,6 +128,21 @@ def test_agents_md_replaces_missing_claude_md(setup):
     assert found["code/repo/app/AGENTS.md"] == ("project", "instructions", ON_DEMAND)
 
 
+def test_nested_agents_md_is_ignored_next_to_an_imported_claude_md(setup):
+    setup.write("code/repo/AGENTS.md", "@app/CLAUDE.md")
+    setup.write("code/repo/app/CLAUDE.md")
+    setup.write("code/repo/app/AGENTS.md")
+
+    assert "code/repo/app/AGENTS.md" not in setup.found()
+
+
+def test_nested_agents_md_is_listed_next_to_rules_only(setup):
+    setup.write("code/repo/app/AGENTS.md")
+    setup.write("code/repo/app/.claude/rules/a.md")
+
+    assert "code/repo/app/AGENTS.md" in setup.found()
+
+
 # Imports
 
 
