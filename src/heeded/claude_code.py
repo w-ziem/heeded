@@ -19,6 +19,7 @@ LOCATIONS = (
 )
 INSTRUCTIONS = {"instructions", "rule"}
 CAPABILITIES = {"skill", "command", "agent"}
+WITH_HEADER = CAPABILITIES | {"rule"}
 
 # AGENTS.md counts only in the absence of these.
 PROJECT_INSTRUCTIONS = ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md")
@@ -85,17 +86,12 @@ class _Scanner:
             self.warn(path, error.strerror or "cannot read")
             return
 
-        header = _frontmatter(text)
-        # Claude Code ignores an agent file without these two fields.
-        if kind == "agent" and not {"name", "description"} <= header.keys():
-            return
-        if kind == "rule" and "paths" in header:
-            load = "on_demand"
-        if header.get("disable-model-invocation") == "true" and kind in {
-            "skill",
-            "command",
-        }:
-            load = "manual"
+        if kind in WITH_HEADER:
+            header = _frontmatter(text)
+            # Claude Code ignores an agent file without these two fields.
+            if kind == "agent" and not {"name", "description"} <= header.keys():
+                return
+            load = _load_for(kind, header, load)
 
         self.files[path] = SetupFile(
             "claude", source, kind, path, len(text), len(text.splitlines()), load
@@ -202,18 +198,20 @@ class _Scanner:
         self,
         folder: Path,
         source: str,
-        kinds: set[str] | None = None,
-        load: str | None = None,
+        only: set[str] | None = None,
+        load_override: str | None = None,
     ) -> None:
+        """Add what a `.claude` folder holds, or `only` the given kinds of it."""
         for name, kind, default_load in LOCATIONS:
-            if kinds is not None and kind not in kinds:
+            if only is not None and kind not in only:
                 continue
+            load = load_override or default_load
             if kind == "skill":
-                self.skills(folder / name, source, load or default_load)
+                self.skills(folder / name, source, load)
             elif kind in {"instructions", "settings"}:
-                self.add(folder / name, source, kind, load or default_load)
+                self.add(folder / name, source, kind, load)
             else:
-                self.markdown(folder / name, source, kind, load or default_load)
+                self.markdown(folder / name, source, kind, load)
 
     def instructions(self, folder: Path, load: str) -> None:
         self.add(folder / "CLAUDE.md", "project", "instructions", load)
@@ -437,6 +435,18 @@ def _default_managed_dir() -> Path:
 def _ancestors(start: Path) -> list[Path]:
     """The folder and everything above it, without the filesystem root."""
     return [start, *start.parents][:-1]
+
+
+def _load_for(kind: str, header: dict[str, str], load: str) -> str:
+    """When the agent sees a file, after the YAML header had its say."""
+    if kind == "rule" and "paths" in header:
+        return "on_demand"
+    if (
+        kind in {"skill", "command"}
+        and header.get("disable-model-invocation") == "true"
+    ):
+        return "manual"
+    return load
 
 
 def _frontmatter(text: str) -> dict[str, str]:
