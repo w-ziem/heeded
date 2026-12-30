@@ -15,5 +15,6 @@ class SetupFile:
 
 @dataclass
 class Inventory:
+    repo: Path
     files: list[SetupFile] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)

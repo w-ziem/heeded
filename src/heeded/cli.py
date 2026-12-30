@@ -4,6 +4,7 @@ from pathlib import Path
 import typer
 
 from heeded import claude_code
+from heeded import linter
 
 app = typer.Typer()
 
@@ -47,6 +48,20 @@ def scan() -> None:
         typer.echo("\nWarnings:")
         for warning in inventory.warnings:
             typer.echo(f"  {warning}")
+
+
+@app.command
+def lint() -> None:
+    inventory = claude_code.scan(Path.cwd())
+    if not inventory.files :
+        typer.echo("No setup files found.")
+        exit(0)
+    findings = linter.lint(inventory)
+    if findings :
+        typer.echo("todo: wyświetlić błędy")
+    else :
+        typer.echo("No lint findings in setup files.")
+
 
 
 def _short(path: Path) -> str:

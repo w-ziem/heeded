@@ -43,7 +43,7 @@ def scan(
         managed_dir or _default_managed_dir(),
     )
     scanner.run()
-    return Inventory(list(scanner.files.values()), scanner.warnings)
+    return Inventory(list(scanner.files.values()), scanner.warnings, scanner.repo)
 
 
 class _Scanner:

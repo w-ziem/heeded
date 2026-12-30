@@ -566,7 +566,7 @@ def test_unreadable_git_file_is_a_warning(setup):
     (setup.repo / ".git").rmdir()
     (setup.repo / ".git").write_bytes(b"gitdir: \xb3")
 
-    inventory = setup.scan()
+    inventory = setuap.scan()
 
     assert len(inventory.files) == 1
     assert ".git: cannot read" in inventory.warnings[0]
