@@ -11,13 +11,27 @@ def lint(inventory : Inventory) -> list[Finding] :
 def paths_in(text: str) -> list[(int, str)] :
     """(line number, path) for every path in backticks only. TODO: imports @ and links"""
     line_counter = 1
+    inside_code_block = False
     paths_found = list()
     for line in io.StringIO(text) :
-        #backticks
-        if '`' in line :
+        # backticks
+        if "```" in line :
+            inside_code_block = not inside_code_block
+            line_counter += 1
+            continue
+
+        if '`' in line and not inside_code_block :
             start = line.find('`') + 1
             path = line[start:line.find('`', start)]
             paths_found.append((line_counter, path))
             print(paths_found)
+            
         line_counter += 1
     return paths_found
+
+def check_paths() -> list[Finding]:
+    raise NotImplementedError()
+def check_paths() -> list[Finding]:
+    raise NotImplementedError()
+def check_paths() -> list[Finding]:
+    raise NotImplementedError()
