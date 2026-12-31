@@ -14,18 +14,25 @@ def paths_in(text: str) -> list[(int, str)] :
     inside_code_block = False
     paths_found = list()
     for line in io.StringIO(text) :
-        # backticks
+        # detect code blocks
         if "```" in line :
             inside_code_block = not inside_code_block
             line_counter += 1
             continue
 
+        # backticks
         if '`' in line and not inside_code_block :
             start = line.find('`') + 1
             path = line[start:line.find('`', start)]
             paths_found.append((line_counter, path))
-            print(paths_found)
-            
+
+        # @ imports
+        if '@' in line and not inside_code_block :
+            start = line.find('@') + 1
+            path = line[start:].split()[0]
+            paths_found.append((line_counter, path))
+        
+
         line_counter += 1
     return paths_found
 
