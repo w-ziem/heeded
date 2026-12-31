@@ -1,11 +1,11 @@
 # Tasks
 
-Kod ręcznie. Agent daje podpowiedzi na żądanie i robi review.
+Grupa 1 zaczęta ręcznie, resztę pisze agent, review robi człowiek.
 
 ## 1. Szkielet
 
-- [ ] 1.1 Dodaj `Inventory.repo` i wypełnij je w skanerze; test: w repo to korzeń, poza repo `None`
-- [ ] 1.2 Dodaj `Finding` i komendę `heeded lint`, która skanuje i mówi „brak znalezisk” oraz wypisuje ostrzeżenia; test w `tests/test_cli.py`
+- [x] 1.1 Dodaj `Inventory.repo` i wypełnij je w skanerze; test: w repo to korzeń, poza repo `None`
+- [x] 1.2 Dodaj `Finding` i komendę `heeded lint`, która skanuje i mówi „brak znalezisk” oraz wypisuje ostrzeżenia; test w `tests/test_cli.py`
 
 ## 2. Ścieżki
 

@@ -10,7 +10,7 @@ def run(setup, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(setup.user))
     monkeypatch.setattr(claude_code, "_default_managed_dir", lambda: setup.managed)
     monkeypatch.chdir(setup.repo)
-    return lambda: CliRunner().invoke(app, ["scan"])
+    return lambda command="scan": CliRunner().invoke(app, [command])
 
 
 def test_table(setup, run):
@@ -62,3 +62,21 @@ def test_file_content_never_reaches_the_output(setup, run):
     assert "settings.json" in result.output
     assert "sk-invented" not in result.output
     assert "private rule" not in result.output
+
+
+def test_lint_without_findings(setup, run):
+    setup.write("code/repo/CLAUDE.md")
+
+    result = run("lint")
+
+    assert result.exit_code == 0
+    assert "No findings." in result.output
+
+
+def test_lint_shows_scan_warnings(setup, run):
+    setup.write(".claude/settings.json", "{broken")
+
+    result = run("lint")
+
+    assert result.exit_code == 0
+    assert "settings.json: not valid JSON" in result.output

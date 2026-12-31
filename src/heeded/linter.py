@@ -1,44 +1,46 @@
-from heeded.setup_file import Inventory
-from heeded.finding import Finding
+"""Problems in setup files that show without running an agent."""
 
 import io
+from dataclasses import dataclass, field
+from pathlib import Path
 
-def lint(inventory : Inventory) -> list[Finding] :
-    """Checks inventory files for inactive paths"""
-    pass    
+from heeded.finding import Finding
+from heeded.setup_file import Inventory
 
 
-def paths_in(text: str) -> list[(int, str)] :
+@dataclass
+class LintResult:
+    findings: list[Finding] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+
+def lint(inventory: Inventory, start: Path) -> LintResult:
+    return LintResult(warnings=list(inventory.warnings))
+
+
+def paths_in(text: str) -> list[(int, str)]:
     """(line number, path) for every path in backticks only. TODO: imports @ and links"""
     line_counter = 1
     inside_code_block = False
     paths_found = list()
-    for line in io.StringIO(text) :
+    for line in io.StringIO(text):
         # detect code blocks
-        if "```" in line :
+        if "```" in line:
             inside_code_block = not inside_code_block
             line_counter += 1
             continue
 
         # backticks
-        if '`' in line and not inside_code_block :
-            start = line.find('`') + 1
-            path = line[start:line.find('`', start)]
+        if "`" in line and not inside_code_block:
+            start = line.find("`") + 1
+            path = line[start : line.find("`", start)]
             paths_found.append((line_counter, path))
 
         # @ imports
-        if '@' in line and not inside_code_block :
-            start = line.find('@') + 1
+        if "@" in line and not inside_code_block:
+            start = line.find("@") + 1
             path = line[start:].split()[0]
             paths_found.append((line_counter, path))
-        
 
         line_counter += 1
     return paths_found
-
-def check_paths() -> list[Finding]:
-    raise NotImplementedError()
-def check_paths() -> list[Finding]:
-    raise NotImplementedError()
-def check_paths() -> list[Finding]:
-    raise NotImplementedError()
