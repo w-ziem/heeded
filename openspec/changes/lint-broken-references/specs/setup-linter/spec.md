@@ -36,7 +36,7 @@ Dowód MUST zawierać najwyżej samo błędne odwołanie (ścieżkę, nazwę pro
 - **THEN** wynik pokazuje ścieżkę skryptu, a tokenu nie ma
 
 ### Requirement: Co jest ścieżką
-Linter SHALL sprawdzać cele linków markdown, `@importy` i teksty w backtickach bez spacji, które mają ukośnik i rozszerzenie albo kończą się ukośnikiem. MUST pominąć adresy URL, same kotwice, wzorce ze znakami `*`, `<`, `>`, `{`, `}`, `$` oraz zawartość bloków kodu.
+Linter SHALL sprawdzać cele linków markdown, `@importy` i teksty w backtickach bez spacji, które mają ukośnik i rozszerzenie albo kończą się ukośnikiem. Cel linku nie potrzebuje ukośnika ani rozszerzenia, a `@import` potrzebuje samego rozszerzenia. MUST pominąć adresy URL, same kotwice, wzorce ze znakami `*`, `<`, `>`, `{`, `}`, `$` oraz zawartość bloków kodu.
 
 #### Scenario: Brakujący plik w backtickach
 - **WHEN** plik zawiera `docs/brak.md` w backtickach i takiego pliku nie ma
@@ -66,7 +66,7 @@ Linter SHALL sprawdzać cele linków markdown, `@importy` i teksty w backtickach
 - **THEN** jest tylko znalezisko dla `~/notatki/y.md`
 
 ### Requirement: Brakujący program
-Dla tekstu w backtickach z co najmniej dwoma słowami linter SHALL zgłosić pierwsze słowo, jeśli wygląda na nazwę programu i nie ma go w PATH. MUST pominąć polecenia wbudowane powłoki.
+Dla tekstu w backtickach z co najmniej dwoma słowami linter SHALL zgłosić pierwsze słowo, jeśli wygląda na nazwę programu i nie ma go w PATH. MUST pominąć polecenia wbudowane powłoki, nazwy skilli, komend i agentów ze skanu oraz skrócone podkomendy.
 
 #### Scenario: Brak narzędzia
 - **WHEN** plik zawiera `nieistniejacy-program run` w backtickach
@@ -74,6 +74,14 @@ Dla tekstu w backtickach z co najmniej dwoma słowami linter SHALL zgłosić pie
 
 #### Scenario: Polecenie powłoki
 - **WHEN** plik zawiera `cd src` w backtickach
+- **THEN** nie ma znaleziska
+
+#### Scenario: Skrócona podkomenda
+- **WHEN** plik zawiera w backtickach `git stash pop` i dalej `stash list`, a `git` jest w PATH
+- **THEN** nie ma znaleziska dla `stash`
+
+#### Scenario: Nazwa skilla
+- **WHEN** plik zawiera `my-skill add-auth` w backtickach, a skan zna skill `my-skill`
 - **THEN** nie ma znaleziska
 
 ### Requirement: Brakujący skrypt projektu
@@ -88,7 +96,7 @@ W plikach `project` i `local` linter SHALL zgłosić `npm run X` bez `X` w `pack
 - **THEN** nie ma znaleziska
 
 ### Requirement: Skrypt hooka
-Dla hooków z własnych plików settings linter SHALL zgłosić wskazaną w komendzie albo w `args` ścieżkę skryptu, której nie ma. MUST podstawić `CLAUDE_PROJECT_DIR`. Hooki, z których nie da się pewnie wyciąć ścieżki, MUST być policzone i pokazane jako „pominięte: N z M”.
+Dla hooków z własnych plików settings linter SHALL zgłosić wskazaną w komendzie albo w `args` ścieżkę skryptu, której nie ma. MUST podstawić `CLAUDE_PROJECT_DIR`. Hooki, z których nie da się pewnie wyciąć ścieżki, MUST być policzone i pokazane jako `Skipped hooks: N of M`.
 
 #### Scenario: Brakujący skrypt
 - **WHEN** hook ma `args` z `${CLAUDE_PROJECT_DIR}/.claude/hooks/brak.py`
@@ -96,4 +104,4 @@ Dla hooków z własnych plików settings linter SHALL zgłosić wskazaną w kome
 
 #### Scenario: Nieznana zmienna
 - **WHEN** jedyny hook uruchamia `"$INNY_DIR/x.sh"`
-- **THEN** nie ma znaleziska, a wynik mówi „pominięte: 1 z 1”
+- **THEN** nie ma znaleziska, a wynik mówi `Skipped hooks: 1 of 1`

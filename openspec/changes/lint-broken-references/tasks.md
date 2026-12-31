@@ -14,8 +14,8 @@ Grupa 1 zaczęta ręcznie, resztę pisze agent, review robi człowiek.
 
 ## 3. Komendy
 
-- [ ] 3.1 Zgłaszaj brakujący program z PATH z pominięciem poleceń wbudowanych; testy z podmienionym `shutil.which`, prawdziwy problem i fałszywy alarm
-- [ ] 3.2 Sprawdzaj `npm run` i `make` wobec `package.json` i `Makefile`; testy na oba scenariusze i na brak pliku projektu
+- [x] 3.1 Zgłaszaj brakujący program z PATH z pominięciem poleceń wbudowanych; testy z podmienionym `shutil.which`, prawdziwy problem i fałszywy alarm
+- [x] 3.2 Sprawdzaj `npm run` i `make` wobec `package.json` i `Makefile`; testy na oba scenariusze i na brak pliku projektu
 
 ## 4. Hooki
 

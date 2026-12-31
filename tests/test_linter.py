@@ -8,6 +8,9 @@ def lint(setup, monkeypatch):
     """Lint the invented setup. Gives (subject, evidence) pairs."""
     monkeypatch.setenv("HOME", str(setup.root))
     monkeypatch.setenv("USERPROFILE", str(setup.root))
+    monkeypatch.setattr(
+        linter.shutil, "which", lambda name: name in {"git", "make", "npm"} or None
+    )
 
     def run(start="code/repo"):
         result = linter.lint(setup.scan(start), setup.root / start)
@@ -133,3 +136,79 @@ def test_file_that_vanished_after_the_scan_is_a_warning(setup):
 
     assert len(result.findings) == 1
     assert str(gone) in result.warnings[0]
+
+
+def test_missing_program(setup, lint):
+    setup.write("code/repo/CLAUDE.md", "Run `git status`\nthen `no-such-tool run`")
+
+    assert lint() == [("~/code/repo/CLAUDE.md:2", "no-such-tool is not in PATH")]
+
+
+@pytest.mark.parametrize(
+    "span",
+    [
+        "cd src",
+        "tool",
+        "Some prose here",
+        "status: open",
+        "a.mjs --all",
+        "--flag value",
+    ],
+)
+def test_spans_that_are_not_a_program(setup, lint, span):
+    setup.write("code/repo/CLAUDE.md", f"`{span}`")
+
+    assert lint() == []
+
+
+def test_skill_name_is_not_a_program(setup, lint):
+    setup.write("code/repo/.claude/skills/my-skill/SKILL.md", "`my-skill add-auth`")
+
+    assert lint() == []
+
+
+def test_shortened_subcommand_is_not_a_program(setup, lint):
+    setup.write("code/repo/CLAUDE.md", "`git stash pop`, then `stash list`")
+
+    assert lint() == []
+
+
+def test_commands_in_code_blocks_are_skipped(setup, lint):
+    setup.write("code/repo/CLAUDE.md", "```\n`no-such-tool run`\n```")
+
+    assert lint() == []
+
+
+def test_npm_script(setup, lint):
+    setup.write("code/repo/package.json", {"scripts": {"test:unit": "x"}})
+    setup.write("code/repo/CLAUDE.md", "`npm run test:unit` `npm run build`")
+
+    assert [e for _, e in lint()] == ["npm run build is not defined in this project"]
+
+
+def test_make_target(setup, lint):
+    setup.write("code/repo/Makefile", "V := 1\n.PHONY: test\ntest lint: a\n\tx: y\n")
+    setup.write("code/repo/CLAUDE.md", "`make test` `make lint` `make V` `make -j x`")
+
+    assert [e for _, e in lint()] == ["make V is not defined in this project"]
+
+
+@pytest.mark.parametrize("makefile", ["include other.mk\n", "%.o: %.c\n"])
+def test_make_target_that_may_come_from_elsewhere(setup, lint, makefile):
+    setup.write("code/repo/Makefile", makefile)
+    setup.write("code/repo/CLAUDE.md", "`make test`")
+
+    assert lint() == []
+
+
+def test_scripts_without_a_project_file_are_not_reported(setup, lint):
+    setup.write("code/repo/CLAUDE.md", "`npm run build` `make build`")
+
+    assert lint() == []
+
+
+def test_scripts_in_a_user_file_are_not_reported(setup, lint):
+    setup.write("code/repo/package.json", {"scripts": {}})
+    setup.write(".claude/CLAUDE.md", "`npm run build`")
+
+    assert lint() == []

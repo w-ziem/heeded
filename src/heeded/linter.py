@@ -1,13 +1,15 @@
 """Problems in setup files that show without running an agent."""
 
+import json
 import os
 import re
+import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote
 
-from heeded.claude_code import CODE_SPAN, IMPORT, without_fences
+from heeded.claude_code import CAPABILITIES, CODE_SPAN, IMPORT, without_fences
 from heeded.finding import Finding
 from heeded.setup_file import Inventory, SetupFile, short_path
 
@@ -21,6 +23,21 @@ EXTENSION = re.compile(r"[^/]\.[a-zA-Z]\w*$")
 # src/a.py:42 and tests/test_a.py::test_b point inside a file.
 INSIDE_FILE = re.compile(r"(::.*|:\d+(-\d+)?)$")
 
+# No dot: `export.mjs --all` names a file. The length limit keeps a pasted token out of
+# the report.
+PROGRAM = re.compile(r"[a-z][a-z0-9_-]{0,30}")
+# shutil.which does not see these.
+SHELL_BUILTINS = set(
+    """
+    alias bg bind break builtin case cd command continue declare dir do echo eval exec
+    exit export fg for function getopts hash help history if jobs local popd printf
+    pushd read readonly return set shift source test time times trap type typeset ulimit
+    umask unalias unset until wait while
+    """.split()  # noqa: SIM905
+)
+MAKEFILES = ("GNUmakefile", "makefile", "Makefile")
+MAKE_TARGETS = re.compile(r"^([^\s:#=][^:=#]*?)\s*::?(?!=)", re.MULTILINE)
+
 
 @dataclass
 class LintResult:
@@ -30,6 +47,7 @@ class LintResult:
 
 def lint(inventory: Inventory, start: Path) -> LintResult:
     result = LintResult(warnings=list(inventory.warnings))
+    names = _setup_names(inventory)
     for file in inventory.files:
         if file.source not in OWN_SOURCES:
             continue
@@ -40,6 +58,7 @@ def lint(inventory: Inventory, start: Path) -> LintResult:
             continue
         if file.kind != "settings":
             result.findings += check_paths(file, text, inventory.repo)
+            result.findings += check_commands(file, text, inventory.repo, names)
     return result
 
 
@@ -125,3 +144,101 @@ def _absent(path: Path) -> bool:
     except (OSError, ValueError):
         return False
     return False
+
+
+# Commands
+
+
+def check_commands(
+    file: SetupFile, text: str, repo: Path | None, setup_names: set[str]
+) -> list[Finding]:
+    bases = _bases(file, repo)
+    commands = [
+        (line, span.split())
+        for line, span in dict.fromkeys(_code_spans(without_fences(text)))
+        if len(span.split()) > 1 and PROGRAM.fullmatch(span.split()[0])
+    ]
+    # `new change` in a file that also has `openspec new change` is a shortened form.
+    subcommands = {words[1] for _, words in commands if shutil.which(words[0])}
+    not_programs = SHELL_BUILTINS | setup_names | subcommands
+
+    findings = []
+    for line, words in commands:
+        subject = f"{short_path(file.path)}:{line}"
+        program = words[0]
+        if program not in not_programs and not shutil.which(program):
+            findings.append(
+                Finding(
+                    subject,
+                    f"{program} is not in PATH",
+                    "Install the program or correct the command.",
+                )
+            )
+        if script := _missing_script(words, bases):
+            findings.append(
+                Finding(
+                    subject,
+                    f"{script} is not defined in this project",
+                    "Correct the name or remove the command.",
+                )
+            )
+    return findings
+
+
+def _setup_names(inventory: Inventory) -> set[str]:
+    """Skills, commands and agents: `my-skill add-auth` does not run a program."""
+    return {
+        file.path.parent.name if file.kind == "skill" else file.path.stem
+        for file in inventory.files
+        if file.kind in CAPABILITIES
+    }
+
+
+def _missing_script(words: list[str], bases: list[Path]) -> str | None:
+    """`npm run X` or `make X` when the project has no X."""
+    if words[:2] == ["npm", "run"] and len(words) > 2:
+        prefix, name, defined = "npm run", words[2], _npm_scripts(bases)
+    elif words[0] == "make":
+        prefix, name, defined = "make", words[1], _make_targets(bases)
+    else:
+        return None
+    if defined is None or name in defined or not re.fullmatch(r"\w[\w:./-]*", name):
+        return None
+    return f"{prefix} {name}"
+
+
+def _npm_scripts(bases: list[Path]) -> set[str] | None:
+    """Scripts from every package.json, or None when they cannot be known."""
+    files = [base / "package.json" for base in bases]
+    files = [file for file in files if file.is_file()]
+    scripts: set[str] = set()
+    for file in files:
+        try:
+            scripts |= json.loads(file.read_text(encoding="utf-8-sig"))[
+                "scripts"
+            ].keys()
+        except KeyError:
+            continue
+        except (OSError, ValueError, TypeError, AttributeError):
+            return None
+    return scripts if files else None
+
+
+def _make_targets(bases: list[Path]) -> set[str] | None:
+    """Targets from every Makefile, or None when they cannot be known."""
+    files = [base / name for base in bases for name in MAKEFILES]
+    files = [file for file in files if file.is_file()]
+    targets: set[str] = set()
+    for file in files:
+        try:
+            text = file.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            return None
+        # Included files and pattern or computed targets can define any name.
+        if re.search(r"^\s*[-s]?include\b", text, re.MULTILINE):
+            return None
+        names = " ".join(MAKE_TARGETS.findall(text))
+        if "%" in names or "$" in names:
+            return None
+        targets |= set(names.split())
+    return targets if files else None
