@@ -1,0 +1,119 @@
+<!--
+Topic: Linter setupu (etap 1, bez LLM)
+Reflects: q1 own vs foreign files; q2 two OpenSpec changes; q3 block = list item or paragraph; q4 rule label only in stage 2;
+q5 what counts as a path; q6 `heeded lint` terminal output; q7 path bases; q8 missing command = program + project script;
+q9 linter reads file.path; q10 skipped hooks counted; q11 Finding has 3 fields; q12+q14 duplicates: difflib now, LLM in stage 2;
+q13 tokens = chars/4.
+Assumed regions: none (all questions answered). Version 1.
+-->
+<!doctype html>
+<html lang="pl"><head><meta charset="utf-8"><title>Linter setupu</title>
+<style>
+body{margin:0;padding:16px;font:14px system-ui,sans-serif;background:#fff;color:#1c1c1c}
+svg{display:block;width:100%;max-width:1000px;height:auto;margin:auto}
+rect{fill:#fff;stroke:#555;stroke-width:1.2}
+.old{fill:#ececec;stroke:#888}
+.c1{fill:#e3effd;stroke:#2563b0}
+.c2{fill:#fdf0d9;stroke:#b06f0c}
+.later{fill:#fff;stroke:#999;stroke-dasharray:5 4}
+.group{fill:none;stroke-width:1.5}
+text{font:12px system-ui,sans-serif;fill:#1c1c1c}
+.h{font-weight:700;font-size:13px}
+.m{font-family:ui-monospace,Consolas,monospace}
+.e{fill:#555;font-size:11px}
+path{fill:none;stroke:#555;stroke-width:1.3;marker-end:url(#a)}
+marker path{fill:#555;stroke:none;marker-end:none}
+</style></head><body>
+<svg viewBox="0 0 1000 940" role="img" aria-label="Przepływ danych: skan plików setupu, linter, znaleziska">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z"/></marker></defs>
+
+<!-- legend -->
+<rect class="old" x="20" y="8" width="16" height="12"/><text x="42" y="18">już istnieje</text>
+<rect class="c1" x="140" y="8" width="16" height="12"/><text x="162" y="18">zmiana 1: istnienie</text>
+<rect class="c2" x="300" y="8" width="16" height="12"/><text x="322" y="18">zmiana 2: bloki, tokeny, powtórki</text>
+<rect class="later" x="530" y="8" width="16" height="12"/><text x="552" y="18">później, poza linterem etapu 1</text>
+
+<rect class="old" x="140" y="40" width="300" height="44"/>
+<text class="h m" x="154" y="58">heeded scan</text><text x="154" y="75">cli.py: tabela plików + Warnings</text>
+<rect class="c1" x="560" y="40" width="300" height="44"/>
+<text class="h m" x="574" y="58">heeded lint</text><text x="574" y="75">nowa komenda w cli.py</text>
+
+<path d="M290 84L420 124"/><path d="M710 84L580 124"/>
+<rect class="old" x="320" y="124" width="360" height="44"/>
+<text class="h m" x="334" y="142">claude_code.scan(cwd)</text><text x="334" y="159">bez zmian</text>
+
+<path d="M500 168V196"/>
+<rect class="old" x="250" y="196" width="500" height="62"/>
+<text class="h m" x="264" y="214">Inventory (setup_file.py)</text>
+<text class="m" x="264" y="232">files: SetupFile(source, kind, path, chars, lines, load)</text>
+<text class="m" x="264" y="248">warnings</text>
+
+<path d="M500 258V292"/><text class="e" x="510" y="279">SetupFile bez treści</text>
+<rect class="c1" x="320" y="292" width="360" height="44"/>
+<text class="h" x="334" y="310">linter: sam czyta file.path</text><text x="334" y="327">podział plików według source</text>
+
+<path d="M400 336L250 374"/><text class="e" x="246" y="352">user, project, local</text>
+<path d="M600 336L750 374"/><text class="e" x="690" y="352">plugin:*, claude.ai</text>
+<rect x="100" y="374" width="300" height="40"/><text class="h" x="114" y="391">plik własny</text><text x="114" y="406">wszystkie sprawdzenia</text>
+<rect x="600" y="374" width="300" height="40"/><text class="h" x="614" y="391">plik cudzy</text><text x="614" y="406">tylko tokeny i powtórki z Twoimi</text>
+
+<path d="M250 414V456"/>
+<path d="M340 414L600 456"/>
+<path d="M750 414V456"/>
+
+<!-- change 1 -->
+<rect class="group" x="20" y="456" width="460" height="292" style="stroke:#2563b0"/>
+<text class="h" x="34" y="476">Zmiana 1 (osobny PR)</text>
+<rect class="c1" x="34" y="486" width="432" height="86"/>
+<text class="h" x="46" y="503">nieistniejąca ścieżka</text>
+<text x="46" y="520">linki md, @importy, `backticki` z / i rozszerzeniem lub / na końcu</text>
+<text x="46" y="536">pomija wzorce typu * i &lt;x&gt;</text>
+<text x="46" y="552">bazy: folder pliku i korzeń repo</text>
+<text x="46" y="567">w ~/.claude tylko ścieżki ~/... i bezwzględne</text>
+<rect class="c1" x="34" y="580" width="432" height="70"/>
+<text class="h" x="46" y="597">nieistniejąca komenda</text>
+<text x="46" y="614">program: 1. słowo `komendy` (min. 2 słowa) nie ma go w PATH</text>
+<text x="46" y="630">skrypt: npm run X bez X w package.json,</text>
+<text x="46" y="645">make X bez celu w Makefile</text>
+<rect class="c1" x="34" y="658" width="432" height="78"/>
+<text class="h" x="46" y="675">hook bez skryptu (tylko Twoje settings)</text>
+<text x="46" y="692">sprawdza to, co da się pewnie wyciąć</text>
+<text x="46" y="708">($CLAUDE_PROJECT_DIR podstawiony)</text>
+<text x="46" y="725">reszta: licznik „pominięte: N”</text>
+
+<!-- change 2 -->
+<rect class="group" x="520" y="456" width="460" height="292" style="stroke:#b06f0c"/>
+<text class="h" x="534" y="476">Zmiana 2 (osobny PR)</text>
+<rect class="c2" x="534" y="486" width="432" height="86"/>
+<text class="h" x="546" y="503">podział na bloki instrukcji (kod)</text>
+<text x="546" y="520">blok = punkt listy albo akapit</text>
+<text x="546" y="536">nagłówki jako kontekst, kod przy poprzednim bloku</text>
+<text x="546" y="558">bez etykiety „reguła / kontekst”</text>
+<path d="M640 572V610"/><path d="M860 572V610"/>
+<text class="e" x="706" y="595">bloki</text>
+<rect class="c2" x="534" y="610" width="210" height="70"/>
+<text class="h" x="546" y="628">tokeny na blok</text>
+<text x="546" y="646">znaki / 4</text>
+<text x="546" y="662">opisane jako szacunek</text>
+<rect class="c2" x="756" y="610" width="210" height="70"/>
+<text class="h" x="768" y="628">powtórzone bloki</text>
+<text x="768" y="646">difflib, próg np. 0.85</text>
+<text x="768" y="662">pokazuje oba bloki</text>
+
+<path d="M250 748V794"/><text class="e" x="260" y="775">znaleziska + pominięte</text>
+<path d="M750 748L600 794"/><text class="e" x="686" y="775">znaleziska</text>
+<rect class="c1" x="250" y="794" width="500" height="50"/>
+<text class="h m" x="264" y="813">Finding(subject, evidence, action)</text>
+<text x="264" y="832">subject = ścieżka i linia; bez check i severity</text>
+
+<path d="M400 844V876"/>
+<rect class="c1" x="250" y="876" width="300" height="44"/>
+<text class="h" x="264" y="894">terminal</text><text x="264" y="911">wynik tekstowy heeded lint</text>
+
+<path d="M660 844L780 876" stroke-dasharray="5 4"/>
+<rect class="later" x="600" y="876" width="380" height="58"/>
+<text class="h" x="612" y="893">później</text>
+<text x="612" y="910">raport HTML (osobna zmiana)</text>
+<text x="612" y="926">etap 2, LLM: reguła czy kontekst, powtórki po znaczeniu</text>
+</svg>
+</body></html>

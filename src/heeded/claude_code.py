@@ -43,7 +43,7 @@ def scan(
         managed_dir or _default_managed_dir(),
     )
     scanner.run()
-    return Inventory(list(scanner.files.values()), scanner.warnings)
+    return Inventory(list(scanner.files.values()), scanner.warnings, scanner.repo)
 
 
 class _Scanner:
@@ -464,7 +464,8 @@ def _frontmatter(text: str) -> dict[str, str]:
     return {}
 
 
-def _without_code(text: str) -> str:
+def without_fences(text: str) -> str:
+    """Blank out fenced code blocks. Line numbers stay the same."""
     kept = []
     fence = ""
     for line in text.splitlines():
@@ -479,7 +480,11 @@ def _without_code(text: str) -> str:
             kept.append("")
         else:
             kept.append(line)
-    return CODE_SPAN.sub("`", "\n".join(kept))
+    return "\n".join(kept)
+
+
+def _without_code(text: str) -> str:
+    return CODE_SPAN.sub("`", without_fences(text))
 
 
 def _imports(text: str, folder: Path) -> list[Path]:

@@ -561,6 +561,11 @@ def test_denied_known_path_is_a_warning(setup, deny, name):
     assert any(f"{name}: Permission denied" in w for w in inventory.warnings)
 
 
+def test_inventory_knows_the_repo(setup):
+    assert setup.scan("code/repo/api").repo == setup.repo
+    assert setup.scan("code").repo is None
+
+
 def test_unreadable_git_file_is_a_warning(setup):
     setup.write("code/repo/CLAUDE.md")
     (setup.repo / ".git").rmdir()

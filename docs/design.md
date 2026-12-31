@@ -39,7 +39,7 @@ Przykład dla „nie commituj bez prośby”: okazją jest wywołanie `git commi
 
 ## Wersja 1
 
-- [ ] **Etap 1, skan i linter.** Najpierw lista plików setupu z długością i momentem wczytania (`heeded scan`). Potem pięć sprawdzeń: nieistniejąca ścieżka, nieistniejąca komenda, hook wskazujący na brakujący skrypt, liczba tokenów na regułę, powtórzona reguła. Gotowe, gdy raport z mojego setupu pokazuje też teksty wstrzykiwane przez pluginy.
+- [ ] **Etap 1, skan i linter.** Najpierw lista plików setupu z długością i momentem wczytania (`heeded scan`). Potem linter w dwóch zmianach ([decyzje](linter-design.md)): `heeded lint` w terminalu (nieistniejąca ścieżka, nieistniejąca komenda, hook wskazujący na brakujący skrypt), a po nim liczba tokenów na blok instrukcji i powtórzone bloki. Raport HTML powstaje po linterze. Gotowe, gdy raport z mojego setupu pokazuje też teksty wstrzykiwane przez pluginy.
 - [ ] **Etap 2, raport z historii.** Okazje, naruszenia, cytaty, kandydaci na hook (łamana i sprawdzalna kodem), nieużywane hooki i serwery MCP. Gotowe, gdy na około 50 ręcznie oznaczonych przypadkach znam zgodność sędziego ze mną.
 - [ ] **Etap 3, mały eksperyment** dla jednej reguły. Gotowe, gdy daje werdykt z przedziałem niepewności i mieści się w limicie kosztu.
 

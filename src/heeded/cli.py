@@ -3,7 +3,8 @@ from pathlib import Path
 
 import typer
 
-from heeded import claude_code
+from heeded import claude_code, linter
+from heeded.setup_file import short_path
 
 app = typer.Typer()
 
@@ -31,7 +32,7 @@ def scan() -> None:
                 f.load,
                 str(f.chars),
                 str(f.lines),
-                _short(f.path),
+                short_path(f.path),
             )
             for f in inventory.files
         ]
@@ -43,16 +44,35 @@ def scan() -> None:
     else:
         typer.echo("No setup files found.")
 
-    if inventory.warnings:
+    _print_warnings(inventory.warnings)
+
+
+@app.command()
+def lint() -> None:
+    """Report broken references in your own setup files."""
+    sys.stdout.reconfigure(errors="replace")
+
+    start = Path.cwd()
+    inventory = claude_code.scan(start)
+    result = linter.lint(inventory, start)
+    for finding in result.findings:
+        typer.echo(finding.subject)
+        typer.echo(f"  {finding.evidence}")
+        typer.echo(f"  {finding.action}\n")
+
+    if not inventory.files:
+        typer.echo("No setup files found.")
+    elif result.findings:
+        typer.echo(f"{len(result.findings)} findings")
+    else:
+        typer.echo("No findings.")
+    if result.skipped_hooks:
+        typer.echo(f"Skipped hooks: {result.skipped_hooks} of {result.hooks}")
+    _print_warnings(result.warnings)
+
+
+def _print_warnings(warnings: list[str]) -> None:
+    if warnings:
         typer.echo("\nWarnings:")
-        for warning in inventory.warnings:
+        for warning in warnings:
             typer.echo(f"  {warning}")
-
-
-def _short(path: Path) -> str:
-    home = Path.home()
-    return (
-        f"~/{path.relative_to(home).as_posix()}"
-        if path.is_relative_to(home)
-        else str(path)
-    )
