@@ -6,7 +6,7 @@ Read [docs/design.md](docs/design.md) before design work: terms, decisions with 
 
 ## Commands
 
-- Run: `uv run heeded scan`
+- Run: `uv run heeded scan`, `uv run heeded lint`
 - Test: `uv run pytest`, single test: `uv run pytest tests/test_x.py::test_name`
 - Lint: `uv run ruff check`. Formatting runs automatically through a hook after each edit.
 - Dependencies: `uv add X` or `uv add --dev X`. Never `pip install`.

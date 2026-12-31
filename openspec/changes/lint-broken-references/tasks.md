@@ -23,5 +23,5 @@ Grupa 1 zaczęta ręcznie, resztę pisze agent, review robi człowiek.
 
 ## 5. Domknięcie
 
-- [ ] 5.1 Zaktualizuj `docs/design.md` (etap 1 w dwóch zmianach, `heeded lint`) i komendy w `CLAUDE.md`
-- [ ] 5.2 Uruchom `uv run pytest`, `uv run ruff check` i `uv run heeded lint` na tym repo; przejrzyj fałszywe alarmy
+- [x] 5.1 Zaktualizuj `docs/design.md` (etap 1 w dwóch zmianach, `heeded lint`) i komendy w `CLAUDE.md`
+- [x] 5.2 Uruchom `uv run pytest`, `uv run ruff check` i `uv run heeded lint` na tym repo; przejrzyj fałszywe alarmy
