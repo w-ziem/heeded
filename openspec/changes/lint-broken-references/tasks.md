@@ -9,8 +9,8 @@ Grupa 1 zaczęta ręcznie, resztę pisze agent, review robi człowiek.
 
 ## 2. Ścieżki
 
-- [ ] 2.1 Wyciągaj kandydatów z numerem linii (linki, `@importy`, backticki), pomijając bloki kodu; testy na scenariusze „Co jest ścieżką”
-- [ ] 2.2 Rozwiązuj od folderu pliku i korzenia repo, z regułą dla plików użytkownika, tylko dla plików własnych; testy na scenariusze „Baza ścieżki” i „Tylko pliki własne”
+- [x] 2.1 Wyciągaj kandydatów z numerem linii (linki, `@importy`, backticki), pomijając bloki kodu; testy na scenariusze „Co jest ścieżką”
+- [x] 2.2 Rozwiązuj od folderu pliku i korzenia repo, z regułą dla plików użytkownika, tylko dla plików własnych; testy na scenariusze „Baza ścieżki” i „Tylko pliki własne”
 
 ## 3. Komendy
 
