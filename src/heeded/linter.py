@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shlex
 import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -35,6 +36,7 @@ SHELL_BUILTINS = set(
     umask unalias unset until wait while
     """.split()  # noqa: SIM905
 )
+SCRIPT = re.compile(r"\.(py|sh|bash|js|mjs|cjs|ts|ps1|rb|pl|bat|cmd)$", re.IGNORECASE)
 MAKEFILES = ("GNUmakefile", "makefile", "Makefile")
 MAKE_TARGETS = re.compile(r"^([^\s:#=][^:=#]*?)\s*::?(?!=)", re.MULTILINE)
 
@@ -43,6 +45,8 @@ MAKE_TARGETS = re.compile(r"^([^\s:#=][^:=#]*?)\s*::?(?!=)", re.MULTILINE)
 class LintResult:
     findings: list[Finding] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    hooks: int = 0
+    skipped_hooks: int = 0
 
 
 def lint(inventory: Inventory, start: Path) -> LintResult:
@@ -56,7 +60,9 @@ def lint(inventory: Inventory, start: Path) -> LintResult:
         except OSError as error:
             result.warnings.append(f"{file.path}: {error.strerror or 'cannot read'}")
             continue
-        if file.kind != "settings":
+        if file.kind == "settings":
+            _check_hooks(file, text, start, result)
+        else:
             result.findings += check_paths(file, text, inventory.repo)
             result.findings += check_commands(file, text, inventory.repo, names)
     return result
@@ -242,3 +248,79 @@ def _make_targets(bases: list[Path]) -> set[str] | None:
             return None
         targets |= set(names.split())
     return targets if files else None
+
+
+# Hooks
+
+
+def _check_hooks(file: SetupFile, text: str, start: Path, result: LintResult) -> None:
+    project = start if file.source == "user" else file.path.parent.parent
+    for hook in _command_hooks(text):
+        result.hooks += 1
+        scripts = _hook_scripts(hook)
+        missing = [s for s in scripts if _script_is_missing(s, project)]
+        if not missing and (not scripts or any("$" in _expand(s, "") for s in scripts)):
+            result.skipped_hooks += 1
+        for script in missing:
+            # Only the script: the rest of the command may hold a secret.
+            result.findings.append(
+                Finding(
+                    short_path(file.path),
+                    f"hook script {script} does not exist",
+                    "Correct the path or remove the hook.",
+                )
+            )
+
+
+def _command_hooks(text: str) -> list[dict]:
+    """Hooks that run a command. A malformed part is ignored, like in Claude Code."""
+    try:
+        events = json.loads(text)["hooks"].values()
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return []  # invalid JSON is already a scan warning
+    groups = [g for event in events if isinstance(event, list) for g in event]
+    hooks = [g.get("hooks") for g in groups if isinstance(g, dict)]
+    return [
+        hook
+        for group in hooks
+        if isinstance(group, list)
+        for hook in group
+        if isinstance(hook, dict) and isinstance(hook.get("command"), str)
+    ]
+
+
+def _hook_scripts(hook: dict) -> list[str]:
+    """Script paths in a hook, or nothing when the command is not a simple one."""
+    command, args = hook["command"], hook.get("args")
+    if isinstance(args, list):
+        words = [command, *(arg for arg in args if isinstance(arg, str))]
+    else:
+        # The shell decides what a backslash, a new line or `...` means.
+        if re.search(r"[\\\n`]|\$\(", command):
+            return []
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        try:
+            words = list(lexer)
+        except ValueError:
+            return []
+        if any(word and set(word) <= set("();<>|&") for word in words):
+            return []
+    # The program itself can be a script without an extension.
+    program = [w for w in words[:1] if "/" in w and not SCRIPT.search(w)]
+    scripts = [w for w in words if SCRIPT.search(w) and not re.search(r"^-|\s-", w)]
+    return program + scripts[:1]
+
+
+def _expand(script: str, project: Path | str) -> str:
+    return re.sub(
+        r"\$(\{CLAUDE_PROJECT_DIR\}|CLAUDE_PROJECT_DIR\b)",
+        lambda _: str(project),
+        script,
+    )
+
+
+def _script_is_missing(script: str, project: Path) -> bool:
+    path = _expand(script, project)
+    return "$" not in path and _is_missing(path, [project])

@@ -19,7 +19,7 @@ Grupa 1 zaczęta ręcznie, resztę pisze agent, review robi człowiek.
 
 ## 4. Hooki
 
-- [ ] 4.1 Wytnij ścieżki skryptów z `command` i `args`, podstaw `CLAUDE_PROJECT_DIR`, licz pominięte; testy na scenariusze „Skrypt hooka” i sekret w komendzie
+- [x] 4.1 Wytnij ścieżki skryptów z `command` i `args`, podstaw `CLAUDE_PROJECT_DIR`, licz pominięte; testy na scenariusze „Skrypt hooka” i sekret w komendzie
 
 ## 5. Domknięcie
 

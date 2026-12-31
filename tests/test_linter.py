@@ -212,3 +212,75 @@ def test_scripts_in_a_user_file_are_not_reported(setup, lint):
     setup.write(".claude/CLAUDE.md", "`npm run build`")
 
     assert lint() == []
+
+
+@pytest.fixture
+def lint_hook(setup):
+    def run(command, args=None, path="code/repo/.claude/settings.json"):
+        hook = {"type": "command", "command": command}
+        if args is not None:
+            hook["args"] = args
+        setup.write(path, {"hooks": {"Stop": [{"hooks": [hook]}]}})
+        result = linter.lint(setup.scan(), setup.repo)
+        assert result.hooks == 1
+        return [f.evidence for f in result.findings], result.skipped_hooks
+
+    return run
+
+
+GONE = "${CLAUDE_PROJECT_DIR}/.claude/hooks/gone.py"
+
+
+@pytest.mark.parametrize(
+    ("command", "args"),
+    [
+        ("uv", ["run", GONE]),
+        (f'python "{GONE}" --fast', None),
+        (GONE, None),
+    ],
+)
+def test_missing_hook_script(lint_hook, command, args):
+    expected = [f"hook script {GONE} does not exist"]
+
+    assert lint_hook(command, args) == (expected, 0)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "python .claude/hooks/a.py",
+        '"$CLAUDE_PROJECT_DIR"/.claude/hooks/a.py',
+        "python .claude/hooks/a.py out/report.py",
+    ],
+)
+def test_existing_hook_script(setup, lint_hook, command):
+    setup.write("code/repo/.claude/hooks/a.py")
+
+    assert lint_hook(command) == ([], 0)
+
+
+def test_user_hook_counts_from_the_start_folder(setup, lint_hook):
+    setup.write("code/repo/tools/a.py")
+
+    assert lint_hook("tools/a.py", path=".claude/settings.json") == ([], 0)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        '"$OTHER_DIR/x.sh"',
+        "npx prettier",
+        "[ -f gone.sh ] && ./gone.sh",
+        "echo 'unclosed ./gone.sh",
+        "bash -c 'run ./gone.sh; true' -x",
+    ],
+)
+def test_hook_without_a_certain_script_is_skipped(lint_hook, command):
+    assert lint_hook(command) == ([], 1)
+
+
+@pytest.mark.parametrize("hooks", [[], {"Stop": "x"}, {"Stop": [1, {"hooks": [2]}]}])
+def test_malformed_hooks_do_not_stop_the_lint(setup, hooks):
+    setup.write("code/repo/.claude/settings.json", {"hooks": hooks})
+
+    assert linter.lint(setup.scan(), setup.repo).hooks == 0

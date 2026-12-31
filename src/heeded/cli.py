@@ -66,6 +66,8 @@ def lint() -> None:
         typer.echo(f"{len(result.findings)} findings")
     else:
         typer.echo("No findings.")
+    if result.skipped_hooks:
+        typer.echo(f"Skipped hooks: {result.skipped_hooks} of {result.hooks}")
     _print_warnings(result.warnings)
 
 
